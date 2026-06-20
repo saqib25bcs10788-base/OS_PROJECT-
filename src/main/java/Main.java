@@ -113,7 +113,6 @@ public class Main {
                     inSingleQuotes = false;
                     hasContent = true; 
                 } else {
-                    // Backslashes hit this branch and are treated literally inside single quotes!
                     currentToken.append(c);
                 }
             } else if (inDoubleQuotes) {
@@ -123,14 +122,4 @@ public class Main {
                 } else {
                     currentToken.append(c);
                 }
-            } else {
-                if (c == '\\') {
-                    isEscaped = true;
-                } else if (c == '\'') {
-                    inSingleQuotes = true;
-                } else if (c == '"') {
-                    inDoubleQuotes = true;
-                } else if (Character.isWhitespace(c)) {
-                    if (currentToken.length() > 0 || hasContent) {
-                        tokens.add(currentToken.toString());
-                        currentToken.setLength(0);
+                
