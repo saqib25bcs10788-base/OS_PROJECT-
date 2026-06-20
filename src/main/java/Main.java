@@ -122,4 +122,45 @@ public class Main {
                 } else {
                     currentToken.append(c);
                 }
-                
+            } else {
+                if (c == '\\') {
+                    isEscaped = true;
+                } else if (c == '\'') {
+                    inSingleQuotes = true;
+                } else if (c == '"') {
+                    inDoubleQuotes = true;
+                } else if (Character.isWhitespace(c)) {
+                    if (currentToken.length() > 0 || hasContent) {
+                        tokens.add(currentToken.toString());
+                        currentToken.setLength(0);
+                        hasContent = false;
+                    }
+                } else {
+                    currentToken.append(c);
+                }
+            }
+        }
+
+        if (currentToken.length() > 0 || hasContent) {
+            tokens.add(currentToken.toString());
+        }
+
+        return tokens;
+    }
+
+    private static String getPathToExecutable(String command) {
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv == null || pathEnv.isEmpty()) {
+            return null;
+        }
+
+        String[] directories = pathEnv.split(File.pathSeparator);
+        for (String directory : directories) {
+            Path filePath = Path.of(directory, command);
+            if (Files.exists(filePath) && Files.isExecutable(filePath)) {
+                return filePath.toAbsolutePath().toString();
+            }
+        }
+        return null;
+    }
+}
