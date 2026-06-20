@@ -12,8 +12,6 @@ import java.util.Scanner;
 public class Main {
     private static File currentDir = new File(System.getProperty("user.dir"));
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "cd", "pwd", "jobs");
-    
-    // Track job numbers sequentially (though this stage only triggers one job [1])
     private static int nextJobNumber = 1;
 
     public static void main(String[] args) {
@@ -83,9 +81,9 @@ public class Main {
                          PrintStream fileOut = new PrintStream(fos)) {
                         
                         if (isStderr) {
-                            executeCommand(cmdArgs, System.out, fileOut);
+                            executeCommand(cmdArgs, System.out, fileOut, true);
                         } else {
-                            executeCommand(cmdArgs, fileOut, System.err);
+                            executeCommand(cmdArgs, fileOut, System.err, true);
                         }
                     } catch (IOException e) {
                         System.err.println("Error writing to file: " + e.getMessage());
@@ -94,7 +92,7 @@ public class Main {
                 continue;
             }
 
-            executeCommand(argsList, System.out, System.err);
+            executeCommand(argsList, System.out, System.err, false);
         }
         scanner.close();
     }
@@ -148,14 +146,14 @@ public class Main {
         return result;
     }
 
-    private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream) {
+    private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream, boolean isRedirected) {
         if (args.isEmpty()) return;
 
-        // Check if the command should be run in the background
+        // Detect if the command should run in the background
         boolean isBackground = false;
         if (args.get(args.size() - 1).equals("&")) {
             isBackground = true;
-            args.remove(args.size() - 1); // Clean up the token list
+            args.remove(args.size() - 1);
         }
 
         if (args.isEmpty()) return;
@@ -173,7 +171,7 @@ public class Main {
                 outStream.println(currentDir.getAbsolutePath());
             }
         } else if (command.equals("jobs")) {
-            // Builtin requirement from previous step
+            // Empty implementation
         } else if (command.equals("type")) {
             if (args.size() > 1) {
                 String targetCmd = args.get(1);
@@ -219,7 +217,8 @@ public class Main {
             } catch (IOException e) {
                 errStream.println("cd: " + args.get(1) + ": No such file or directory");
             }
-        } else if (command.equals("cat")) {
+        } else if (command.equals("cat") && !isBackground && isRedirected) {
+            // Internal cat fallback if explicitly redirected to a file
             for (int i = 1; i < args.size(); i++) {
                 File targetFile = new File(args.get(i));
                 if (!targetFile.isAbsolute()) {
@@ -232,7 +231,8 @@ public class Main {
                     errStream.println("cat: " + args.get(i) + ": No such file or directory");
                 }
             }
-        } else if (command.equals("ls")) {
+        } else if (command.equals("ls") && !isBackground && isRedirected) {
+            // Internal ls fallback if explicitly redirected to a file
             String path = ".";
             for (int i = 1; i < args.size(); i++) {
                 if (!args.get(i).startsWith("-")) {
@@ -240,12 +240,10 @@ public class Main {
                     break;
                 }
             }
-            
             File dir = new File(path);
             if (!dir.isAbsolute()) {
                 dir = new File(currentDir, path);
             }
-
             if (dir.exists() && dir.isDirectory()) {
                 String[] files = dir.list();
                 if (files != null) {
@@ -258,22 +256,14 @@ public class Main {
                 errStream.println("ls: " + path + ": No such file or directory");
             }
         } else {
-            // External Commands Handler
+            // System Executables Handler
             try {
                 ProcessBuilder pb = new ProcessBuilder(args);
                 pb.directory(currentDir);
-                Process process = pb.start();
                 
-                if (isBackground) {
-                    // Extract OS process ID and report job registration
-                    long pid = process.pid();
-                    System.out.println("[" + nextJobNumber + "] " + pid);
-                    nextJobNumber++;
-                    
-                    // Do NOT wait or consume its streams blockingly on the primary thread!
-                    // Let it run concurrently in the background.
-                } else {
-                    // Standard Execution (Foreground)
+                if (isRedirected) {
+                    // For file redirections, configure streams manually
+                    Process process = pb.start();
                     try (Scanner procOut = new Scanner(process.getInputStream())) {
                         while (procOut.hasNextLine()) {
                             outStream.println(procOut.nextLine());
@@ -285,6 +275,19 @@ public class Main {
                         }
                     }
                     process.waitFor();
+                } else {
+                    // Standard terminal commands (foreground & background) inherit terminal streams
+                    pb.inheritIO();
+                    Process process = pb.start();
+                    
+                    if (isBackground) {
+                        long pid = process.pid();
+                        System.out.println("[" + nextJobNumber + "] " + pid);
+                        nextJobNumber++;
+                        // Return control to terminal loop immediately
+                    } else {
+                        process.waitFor();
+                    }
                 }
             } catch (IOException | InterruptedException e) {
                 outStream.println(command + ": command not found");
