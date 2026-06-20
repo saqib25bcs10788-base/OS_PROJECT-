@@ -76,4 +76,39 @@ public class Main {
 
         return null;
     }
+
+    private static void runExternalCommand(String executablePath, String[] tokens) throws IOException, InterruptedException {
+        List<String> commandWithArgs = new ArrayList<>();
+        commandWithArgs.add(executablePath);
+        for (int i = 1; i < tokens.length; i++) {
+            commandWithArgs.add(tokens[i]);
+        }
+
+        ProcessBuilder processBuilder = new ProcessBuilder(commandWithArgs);
+        processBuilder.inheritIO();
+        Process process = processBuilder.start();
+        process.waitFor();
+    }
+
+    private static String[] getExecutableExtensions(String command) {
+        String fileName = Path.of(command).getFileName().toString();
+        if (fileName.contains(".") || !isWindows()) {
+            return new String[]{""};
+        }
+
+        String pathext = System.getenv("PATHEXT");
+        if (pathext == null || pathext.isEmpty()) {
+            return new String[]{".exe", ".bat", ".cmd", ""};
+        }
+
+        String[] extensions = pathext.split(";");
+        String[] result = new String[extensions.length + 1];
+        System.arraycopy(extensions, 0, result, 0, extensions.length);
+        result[result.length - 1] = "";
+        return result;
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name").toLowerCase().contains("win");
+    }
 }
