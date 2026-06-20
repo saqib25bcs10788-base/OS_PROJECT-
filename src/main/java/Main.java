@@ -17,9 +17,9 @@ public class Main {
     private static class Job {
         int id;
         long pid;
-        String command; // Stores command without the trailing '&'
+        String command; 
         String status;
-        Process process; // Kept to track when the background task terminates
+        Process process; 
 
         Job(int id, long pid, String command, String status, Process process) {
             this.id = id;
@@ -35,7 +35,6 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
-            // Automatic Reaping: Check for completed processes before showing the next prompt
             checkAndReapBackgroundJobs(System.out);
 
             System.out.print("$ ");
@@ -53,7 +52,6 @@ public class Main {
                 continue;
             }
 
-            // Check for redirection operators
             int redirectIdx = -1;
             boolean appendMode = false;
             boolean isStderr = false;
@@ -167,7 +165,6 @@ public class Main {
     }
 
     private static void checkAndReapBackgroundJobs(PrintStream outStream) {
-        // Step 1: Detect newly finished processes
         for (Job job : backgroundJobs) {
             if (job.status.equals("Running") && !job.process.isAlive()) {
                 job.status = "Done";
@@ -177,7 +174,6 @@ public class Main {
         int size = backgroundJobs.size();
         List<Job> toRemove = new ArrayList<>();
 
-        // Step 2: Loop and print 'Done' jobs with correct markers
         for (int i = 0; i < size; i++) {
             Job job = backgroundJobs.get(i);
 
@@ -195,21 +191,18 @@ public class Main {
             }
         }
 
-        // Step 3: Remove reaped processes from table
         backgroundJobs.removeAll(toRemove);
     }
 
     private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream, boolean isRedirected) {
         if (args.isEmpty()) return;
 
-        // Detect if the command should run in the background
         boolean isBackground = false;
         if (args.get(args.size() - 1).equals("&")) {
             isBackground = true;
             args.remove(args.size() - 1);
         }
 
-        // Capture a clean version of the command string without the trailing '&'
         String cleanCommandString = String.join(" ", args);
 
         if (args.isEmpty()) return;
@@ -267,7 +260,6 @@ public class Main {
                 }
             }
         } else if (command.equals("jobs")) {
-            // Synchronize running statuses first
             for (Job job : backgroundJobs) {
                 if (job.status.equals("Running") && !job.process.isAlive()) {
                     job.status = "Done";
@@ -277,7 +269,6 @@ public class Main {
             int size = backgroundJobs.size();
             List<Job> toRemove = new ArrayList<>();
 
-            // Print everything sequentially in order of index positioning
             for (int i = 0; i < size; i++) {
                 Job job = backgroundJobs.get(i);
                 
@@ -298,10 +289,8 @@ public class Main {
                 }
             }
 
-            // Remove reaped processes from table
             backgroundJobs.removeAll(toRemove);
         } else {
-            // Resolve external system executables
             String pathEnv = System.getenv("PATH");
             String fullPath = null;
             if (pathEnv != null) {
@@ -331,9 +320,38 @@ public class Main {
                 if (!isRedirected) {
                     pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                } else {
+                    if (errStream == System.err) {
+                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    }
+                    if (outStream == System.out) {
+                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    }
                 }
 
                 Process process = pb.start();
+
+                if (isRedirected) {
+                    final Process p = process;
+                    final PrintStream targetOut = outStream;
+                    final PrintStream targetErr = errStream;
+
+                    if (targetOut != System.out) {
+                        new Thread(() -> {
+                            try (var is = p.getInputStream()) {
+                                is.transferTo(targetOut);
+                            } catch (IOException ignored) {}
+                        }).start();
+                    }
+
+                    if (targetErr != System.err) {
+                        new Thread(() -> {
+                            try (var es = p.getErrorStream()) {
+                                es.transferTo(targetErr);
+                            } catch (IOException ignored) {}
+                        }).start();
+                    }
+                }
 
                 if (isBackground) {
                     long pid = process.pid();
