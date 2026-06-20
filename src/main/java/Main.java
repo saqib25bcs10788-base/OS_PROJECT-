@@ -3,6 +3,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Scanner;
 import java.util.Set;
@@ -10,13 +11,12 @@ import java.util.Set;
 public class Main {
     private static final Set<String> BUILTINS = Set.of("echo", "exit", "type", "pwd", "cd", "jobs");
 
-    // Track background jobs
     private static class Job {
         int id;
         long pid;
         Process process;
         String commandString;
-        char marker; // '+' or '-' or ' '
+        char marker; 
 
         Job(int id, long pid, Process process, String commandString) {
             this.id = id;
@@ -36,8 +36,8 @@ public class Main {
         PrintStream originalErr = System.err;
 
         while (true) {
-            // Stage requirement: Reap completed background jobs right before rendering the prompt
-            reapBackgroundJobs();
+            // Automatic reaping before displaying the prompt
+            reapBeforePrompt();
 
             System.out.print("$ ");
             if (!scanner.hasNextLine()) {
@@ -54,7 +54,6 @@ public class Main {
                 continue;
             }
 
-            // Detect if this should run in the background
             boolean isBackground = false;
             if (tokens.get(tokens.size() - 1).equals("&")) {
                 isBackground = true;
@@ -127,13 +126,20 @@ public class Main {
                     System.out.println(System.getProperty("user.dir"));
                 }
                 else if (command.equals("jobs")) {
-                    // Stage requirement: Reaping logic occurs when jobs builtin is invoked too
-                    reapBackgroundJobs();
-                    for (Job job : jobTable) {
-                        String statusStr = String.format("[%d]%c  Running                 %s &", 
-                                job.id, job.marker, job.commandString);
-                        System.out.println(statusStr);
+                    // Display everything sequentially sorted by Job ID
+                    Iterator<Job> it = jobTable.iterator();
+                    while (it.hasNext()) {
+                        Job job = it.next();
+                        if (!job.process.isAlive()) {
+                            String mStr = (job.marker == ' ') ? " " : String.valueOf(job.marker);
+                            System.out.printf("[%d]%s  Done                    %s%n", job.id, mStr, job.commandString);
+                            it.remove(); // Clean up after printing
+                        } else {
+                            String mStr = (job.marker == ' ') ? " " : String.valueOf(job.marker);
+                            System.out.printf("[%d]%s  Running                 %s &%n", job.id, mStr, job.commandString);
+                        }
                     }
+                    updateJobMarkers();
                 }
                 else if (command.equals("cd")) {
                     if (commandTokens.size() > 1) {
@@ -219,27 +225,26 @@ public class Main {
                     System.setOut(originalOut);
                 }
                 if (System.err != originalErr) {
-                    System.out.close();
+                    System.close();
                     System.setErr(originalErr);
                 }
             }
         }
     }
 
-    private static void reapBackgroundJobs() {
-        List<Job> finishedJobs = new ArrayList<>();
-        for (Job job : jobTable) {
+    private static void reapBeforePrompt() {
+        Iterator<Job> it = jobTable.iterator();
+        boolean changed = false;
+        while (it.hasNext()) {
+            Job job = it.next();
             if (!job.process.isAlive()) {
-                finishedJobs.add(job);
+                String mStr = (job.marker == ' ') ? " " : String.valueOf(job.marker);
+                System.out.printf("[%d]%s  Done                    %s%n", job.id, mStr, job.commandString);
+                it.remove();
+                changed = true;
             }
         }
-
-        for (Job job : finishedJobs) {
-            System.out.printf("[%d]%c  Done                    %s%n", job.id, job.marker, job.commandString);
-            jobTable.remove(job);
-        }
-
-        if (!finishedJobs.isEmpty()) {
+        if (changed) {
             updateJobMarkers();
         }
     }
