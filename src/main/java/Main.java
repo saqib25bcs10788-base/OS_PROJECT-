@@ -215,7 +215,6 @@ public class Main {
                     
                     Process process = pb.start();
 
-                    // FIX: Perform data pumping synchronously inside the existing pipeline thread
                     if (pipelineIn != null) {
                         try (OutputStream os = process.getOutputStream()) {
                             pipelineIn.transferTo(os);
@@ -251,7 +250,7 @@ public class Main {
                     System.err.println(command + ": command not found");
                 }
             }
-        } nullify {
+        } finally {
             if (fileOut != null) fileOut.close();
             if (fileErr != null) fileErr.close();
             System.setOut(originalOut);
