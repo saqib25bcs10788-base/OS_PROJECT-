@@ -30,7 +30,6 @@ public class Main {
     }
 
     private static final List<Job> jobTable = new ArrayList<>();
-    private static int nextJobId = 1;
 
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
@@ -147,7 +146,6 @@ public class Main {
                     Iterator<Job> it = jobTable.iterator();
                     while (it.hasNext()) {
                         Job job = it.next();
-                        // FIX: Force OS refresh check before deciding live/dead status
                         boolean isAlive = job.process.isAlive();
                         if (isAlive) {
                             try {
@@ -246,10 +244,22 @@ public class Main {
                         Process process = pb.start();
                         
                         if (isBackground) {
+                            // FIX: Dynamic Job ID allocation Strategy
+                            int jobId = 1;
+                            if (!jobTable.isEmpty()) {
+                                int maxId = 0;
+                                for (Job j : jobTable) {
+                                    if (j.id > maxId) {
+                                        maxId = j.id;
+                                    }
+                                }
+                                jobId = maxId + 1;
+                            }
+
                             long pid = process.toHandle().pid(); 
                             String reconstructedCmd = String.join(" ", commandTokens);
-                            System.out.println("[" + nextJobId + "] " + pid);
-                            jobTable.add(new Job(nextJobId++, pid, process, reconstructedCmd));
+                            System.out.println("[" + jobId + "] " + pid);
+                            jobTable.add(new Job(jobId, pid, process, reconstructedCmd));
                             updateJobMarkers();
                         } else {
                             process.waitFor(); 
