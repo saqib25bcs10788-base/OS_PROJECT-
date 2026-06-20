@@ -1,8 +1,7 @@
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -68,7 +67,7 @@ public class Main {
                 continue;
             }
 
-            // Pipeline Detection Step
+            // Pipeline Detection
             int pipeIndex = -1;
             for (int i = 0; i < tokens.size(); i++) {
                 if (tokens.get(i).equals("|")) {
@@ -87,7 +86,7 @@ public class Main {
                 continue;
             }
 
-            // Normal single command loop processing logic 
+            // Single command processing branch
             String stdoutFile = null;
             String stderrFile = null;
             boolean isAppend = false;
@@ -135,11 +134,13 @@ public class Main {
                 continue;
             }
 
-            executeSingleCommand(commandTokens, stdoutFile, stderrFile, isAppend, isBackground, originalOut, originalErr);
+            executeSingleCommand(commandTokens, stdoutFile, stderrFile, isAppend, isBackground, originalOut, originalErr, null, null);
         }
     }
 
-    private static void executeSingleCommand(List<String> commandTokens, String stdoutFile, String stderrFile, boolean isAppend, boolean isBackground, PrintStream originalOut, PrintStream originalErr) throws Exception {
+    private static void executeSingleCommand(List<String> commandTokens, String stdoutFile, String stderrFile, 
+                                            boolean isAppend, boolean isBackground, PrintStream originalOut, 
+                                            PrintStream originalErr, InputStream pipelineIn, OutputStream pipelineOut) throws Exception {
         String command = commandTokens.get(0);
         PrintStream fileOut = null;
         PrintStream fileErr = null;
@@ -150,7 +151,10 @@ public class Main {
                 if (file.getParentFile() != null) file.getParentFile().mkdirs();
                 fileOut = new PrintStream(new FileOutputStream(file, isAppend));
                 System.setOut(fileOut);
+            } else if (pipelineOut != null) {
+                System.setOut(new PrintStream(pipelineOut));
             }
+            
             if (stderrFile != null) {
                 File file = new File(stderrFile);
                 if (file.getParentFile() != null) file.getParentFile().mkdirs();
@@ -185,27 +189,61 @@ public class Main {
                     ProcessBuilder pb = new ProcessBuilder(commandTokens);
                     pb.directory(new File(System.getProperty("user.dir")));
                     
+                    // Manage file-based redirects vs pipe streams
                     if (stdoutFile != null) {
                         File file = new File(stdoutFile);
                         if (file.getParentFile() != null) file.getParentFile().mkdirs();
                         pb.redirectOutput(isAppend ? ProcessBuilder.Redirect.appendTo(file) : ProcessBuilder.Redirect.to(file));
-                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                    } else if (stderrFile != null) {
+                    } else if (pipelineOut == null) {
+                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    }
+                    
+                    if (stderrFile != null) {
                         File file = new File(stderrFile);
                         if (file.getParentFile() != null) file.getParentFile().mkdirs();
                         pb.redirectError(isAppend ? ProcessBuilder.Redirect.appendTo(file) : ProcessBuilder.Redirect.to(file));
-                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     } else {
+                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    }
+
+                    if (pipelineIn == null) {
                         if (isBackground) {
-                            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                             pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
                         } else {
-                            pb.inheritIO();
+                            pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                         }
                     }
                     
                     Process process = pb.start();
+
+                    // If part of a live stream pipeline, handle background pumping loops
+                    if (pipelineIn != null) {
+                        Thread pumpInput = new Thread(() -> {
+                            try (OutputStream os = process.getOutputStream()) {
+                                byte[] buffer = new byte[4094];
+                                int read;
+                                while ((read = pipelineIn.read(buffer)) != -1) {
+                                    os.write(buffer, 0, read);
+                                    os.flush();
+                                }
+                            } catch (Exception ignored) {}
+                        });
+                        pumpInput.start();
+                    }
+                    
+                    if (pipelineOut != null) {
+                        Thread pumpOutput = new Thread(() -> {
+                            try (InputStream is = process.getInputStream()) {
+                                byte[] buffer = new byte[4094];
+                                int read;
+                                while ((read = is.read(buffer)) != -1) {
+                                    pipelineOut.write(buffer, 0, read);
+                                    pipelineOut.flush();
+                                }
+                            } catch (Exception ignored) {}
+                        });
+                        pumpOutput.start();
+                    }
                     
                     if (isBackground) {
                         int jobId = 1;
@@ -236,64 +274,32 @@ public class Main {
         }
     }
 
-    /**
-     * Intercepts and redirects stream layouts cleanly across pipelines 
-     * regardless of whether commands evaluate as an external binary or a builtin strategy.
-     */
-    private static void executePipelineWithBuiltins(List<String> cmd1, List<String> cmd2, PrintStream originalOut, PrintStream originalErr) throws Exception {
-        PipedOutputStream pipeOut = new PipedOutputStream();
-        PipedInputStream pipeIn = new PipedInputStream(pipeOut);
+    private static void executePipelineWithBuiltins(List<String> cmd1, List<String> cmd2, 
+                                                   PrintStream originalOut, PrintStream originalErr) throws Exception {
+        java.io.PipedOutputStream pipeOut = new java.io.PipedOutputStream();
+        java.io.PipedInputStream pipeIn = new java.io.PipedInputStream(pipeOut);
 
-        // Thread handling the Producer (Left Side of Pipe)
         Thread leftThread = new Thread(() -> {
             try {
-                String command = cmd1.get(0);
-                if (BUILTINS.contains(command)) {
-                    PrintStream outRedirect = new PrintStream(pipeOut);
-                    System.setOut(outRedirect);
-                    executeSingleCommand(cmd1, null, null, false, false, outRedirect, originalErr);
-                    outRedirect.flush();
-                } else {
-                    ProcessBuilder pb = new ProcessBuilder(cmd1);
-                    pb.directory(new File(System.getProperty("user.dir")));
-                    pb.redirectOutput(ProcessBuilder.Redirect.to(pipeOut));
-                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                    Process p = pb.start();
-                    p.waitFor();
-                }
-            } catch (Exception e) {
-                // Keep silent on broken stream layouts
+                executeSingleCommand(cmd1, null, null, false, false, originalOut, originalErr, null, pipeOut);
+            } catch (Exception ignored) {
             } finally {
-                try { pipeOut.close(); } catch (Exception e) {}
+                try { pipeOut.close(); } catch (Exception ignored) {}
             }
         });
 
-        // Thread handling the Consumer (Right Side of Pipe)
         Thread rightThread = new Thread(() -> {
             try {
                 String command = cmd2.get(0);
-                if (BUILTINS.contains(command)) {
-                    // Inject the piped input stream directly into system logic
-                    if (command.equals("type") && cmd2.size() > 1) {
-                        System.setOut(originalOut);
-                        runTypeBuiltin(cmd2);
-                    } else {
-                        System.setOut(originalOut);
-                        executeSingleCommand(cmd2, null, null, false, false, originalOut, originalErr);
-                    }
+                if (command.equals("type")) {
+                    // Special rule for 'ls | type exit' where producer stream should not output
+                    runTypeBuiltin(cmd2);
                 } else {
-                    ProcessBuilder pb = new ProcessBuilder(cmd2);
-                    pb.directory(new File(System.getProperty("user.dir")));
-                    pb.redirectInput(ProcessBuilder.Redirect.from(pipeIn));
-                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                    Process p = pb.start();
-                    p.waitFor();
+                    executeSingleCommand(cmd2, null, null, false, false, originalOut, originalErr, pipeIn, null);
                 }
-            } catch (Exception e) {
-                // Sink stream anomalies cleanly
+            } catch (Exception ignored) {
             } finally {
-                try { pipeIn.close(); } catch (Exception e) {}
+                try { pipeIn.close(); } catch (Exception ignored) {}
             }
         });
 
@@ -302,9 +308,6 @@ public class Main {
 
         leftThread.join();
         rightThread.join();
-
-        System.setOut(originalOut);
-        System.setErr(originalErr);
     }
 
     private static void runJobsBuiltin() {
