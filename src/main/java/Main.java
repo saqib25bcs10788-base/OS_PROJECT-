@@ -11,8 +11,8 @@ import java.util.Scanner;
 
 public class Main {
     private static File currentDir = new File(System.getProperty("user.dir"));
-    // Maintain a list of all builtins for easy 'type' checking
-    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "cd", "pwd");
+    // Register "jobs" here so 'type jobs' works perfectly
+    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "cd", "pwd", "jobs");
 
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
@@ -157,19 +157,19 @@ public class Main {
             String result = String.join(" ", args.subList(1, args.size()));
             outStream.println(result);
         } else if (command.equals("pwd")) {
-            // Simply print the current active absolute/canonical directory path
             try {
                 outStream.println(currentDir.getCanonicalPath());
             } catch (IOException e) {
                 outStream.println(currentDir.getAbsolutePath());
             }
+        } else if (command.equals("jobs")) {
+            // Empty implementation for this stage (produces no output)
         } else if (command.equals("type")) {
             if (args.size() > 1) {
                 String targetCmd = args.get(1);
                 if (BUILTINS.contains(targetCmd)) {
                     outStream.println(targetCmd + " is a shell builtin");
                 } else {
-                    // Fallback search in PATH variable for system executables
                     String pathEnv = System.getenv("PATH");
                     boolean found = false;
                     if (pathEnv != null) {
