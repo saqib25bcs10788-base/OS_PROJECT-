@@ -20,24 +20,30 @@ public class Main {
                 continue;
             }
 
-            String[] tokens = input.split("\\s+");
-            String command = tokens[0];
+            // Parse the command line into tokens respecting single quotes
+            List<String> tokens = parseCommandLine(input);
+            if (tokens.isEmpty()) {
+                continue;
+            }
+            
+            String command = tokens.get(0);
 
             if (command.equals("exit")) {
                 break;
             } 
             else if (command.equals("echo")) {
-                System.out.println(input.substring(5));
+                // For echo, join all arguments following the 'echo' command with a single space
+                List<String> echoArgs = tokens.subList(1, tokens.size());
+                System.out.println(String.join(" ", echoArgs));
             } 
             else if (command.equals("pwd")) {
                 System.out.println(System.getProperty("user.dir"));
             }
             else if (command.equals("cd")) {
-                if (tokens.length > 1) {
-                    String targetDir = tokens[1];
+                if (tokens.size() > 1) {
+                    String targetDir = tokens.get(1);
                     Path path;
                     
-                    // Handle the ~ home directory character shortcut
                     if (targetDir.equals("~")) {
                         String homeEnv = System.getenv("HOME");
                         path = Path.of(homeEnv);
@@ -60,37 +66,75 @@ public class Main {
                 }
             }
             else if (command.equals("type")) {
-                String commandToCheck = tokens[1];
-                if (BUILTINS.contains(commandToCheck)) {
-                    System.out.println(commandToCheck + " is a shell builtin");
-                } else {
-                    String fullPath = getPathToExecutable(commandToCheck);
-                    if (fullPath != null) {
-                        System.out.println(commandToCheck + " is " + fullPath);
+                if (tokens.size() > 1) {
+                    String commandToCheck = tokens.get(1);
+                    if (BUILTINS.contains(commandToCheck)) {
+                        System.out.println(commandToCheck + " is a shell builtin");
                     } else {
-                        System.out.println(commandToCheck + ": not found");
+                        String fullPath = getPathToExecutable(commandToCheck);
+                        if (fullPath != null) {
+                            System.out.println(commandToCheck + " is " + fullPath);
+                        } else {
+                            System.out.println(commandToCheck + ": not found");
+                        }
                     }
                 }
             } 
             else {
                 String fullPath = getPathToExecutable(command);
                 if (fullPath != null) {
-                    List<String> commandList = new ArrayList<>();
-                    commandList.add(command); 
-                    for (int i = 1; i < tokens.length; i++) {
-                        commandList.add(tokens[i]);
-                    }
-
-                    ProcessBuilder pb = new ProcessBuilder(commandList);
+                    ProcessBuilder pb = new ProcessBuilder(tokens);
                     pb.directory(new File(System.getProperty("user.dir")));
                     pb.inheritIO();
                     Process process = pb.start();
                     process.waitFor(); 
                 } else {
-                    System.out.println(input + ": command not found");
+                    System.out.println(command + ": command not found");
                 }
             }
         }
+    }
+
+    /**
+     * Custom state-machine parser to correctly separate arguments 
+     * by spaces while completely respecting single quotes.
+     */
+    private static List<String> parseCommandLine(String input) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder currentToken = new StringBuilder();
+        boolean inSingleQuotes = false;
+        boolean hasContent = false; // Tracks if we parsed any literal content (even an empty string like '')
+
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+
+            if (inSingleQuotes) {
+                if (c == '\'') {
+                    inSingleQuotes = false;
+                    hasContent = true; // Handled an explicit quoted string component
+                } else {
+                    currentToken.append(c);
+                }
+            } else {
+                if (c == '\'') {
+                    inSingleQuotes = true;
+                } else if (Character.isWhitespace(c)) {
+                    if (currentToken.length() > 0 || hasContent) {
+                        tokens.add(currentToken.toString());
+                        currentToken.setLength(0);
+                        hasContent = false;
+                    }
+                } else {
+                    currentToken.append(c);
+                }
+            }
+        }
+
+        if (currentToken.length() > 0 || hasContent) {
+            tokens.add(currentToken.toString());
+        }
+
+        return tokens;
     }
 
     private static String getPathToExecutable(String command) {
