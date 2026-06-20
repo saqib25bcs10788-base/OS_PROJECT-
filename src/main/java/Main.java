@@ -2,17 +2,21 @@ import java.util.Scanner;
 
 public class Main {
     public static void main(String[] args) throws Exception {
-        // 2. Initialize the Scanner to read from standard input
         Scanner scanner = new Scanner(System.in);
 
+        // Continuous loop to keep the shell running
         while (true) {
-            // 1. Print the shell prompt (using print instead of println so the cursor stays on the same line)
             System.out.print("$ ");
 
-            // 3. Wait for the user to type a command and hit Enter
+            // Read the user's input
             String input = scanner.nextLine();
 
-            // 4. Print the exact error message format required by the stage
+            // Check if the command is the 'exit' builtin
+            if (input.equals("exit 0") || input.equals("exit")) {
+                break; // Break the loop to terminate the program gracefully
+            }
+
+            // If it's not exit, treat it as an invalid command for now
             System.out.println(input + ": command not found");
         }
     }
