@@ -20,7 +20,6 @@ public class Main {
                 continue;
             }
 
-            // Parse the command line into tokens respecting single and double quotes
             List<String> tokens = parseCommandLine(input);
             if (tokens.isEmpty()) {
                 continue;
@@ -32,6 +31,7 @@ public class Main {
                 break;
             } 
             else if (command.equals("echo")) {
+                // FIX: Use the processed tokens list instead of input.substring(5)
                 List<String> echoArgs = tokens.subList(1, tokens.size());
                 System.out.println(String.join(" ", echoArgs));
             } 
@@ -46,4 +46,115 @@ public class Main {
                     if (targetDir.equals("~")) {
                         String homeEnv = System.getenv("HOME");
                         path = Path.of(homeEnv);
-                    } else if (targetDir.
+                    } else if (targetDir.startsWith("~/")) {
+                        String homeEnv = System.getenv("HOME");
+                        path = Path.of(homeEnv, targetDir.substring(2));
+                    } else if (targetDir.startsWith("/")) {
+                        path = Path.of(targetDir);
+                    } else {
+                        path = Path.of(System.getProperty("user.dir"), targetDir);
+                    }
+                    
+                    path = path.normalize();
+                    
+                    if (Files.exists(path) && Files.isDirectory(path)) {
+                        System.setProperty("user.dir", path.toAbsolutePath().toString());
+                    } else {
+                        System.out.println("cd: " + targetDir + ": No such file or directory");
+                    }
+                }
+            }
+            else if (command.equals("type")) {
+                if (tokens.size() > 1) {
+                    String commandToCheck = tokens.get(1);
+                    if (BUILTINS.contains(commandToCheck)) {
+                        System.out.println(commandToCheck + " is a shell builtin");
+                    } else {
+                        String fullPath = getPathToExecutable(commandToCheck);
+                        if (fullPath != null) {
+                            System.out.println(commandToCheck + " is " + fullPath);
+                        } else {
+                            System.out.println(commandToCheck + ": not found");
+                        }
+                    }
+                }
+            } 
+            else {
+                String fullPath = getPathToExecutable(command);
+                if (fullPath != null) {
+                    ProcessBuilder pb = new ProcessBuilder(tokens);
+                    pb.directory(new File(System.getProperty("user.dir")));
+                    pb.inheritIO();
+                    Process process = pb.start();
+                    process.waitFor(); 
+                } else {
+                    System.out.println(command + ": command not found");
+                }
+            }
+        }
+    }
+
+    private static List<String> parseCommandLine(String input) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder currentToken = new StringBuilder();
+        boolean inSingleQuotes = false;
+        boolean inDoubleQuotes = false;
+        boolean hasContent = false; 
+
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+
+            if (inSingleQuotes) {
+                if (c == '\'') {
+                    inSingleQuotes = false;
+                    hasContent = true; 
+                } else {
+                    currentToken.append(c);
+                }
+            } else if (inDoubleQuotes) {
+                if (c == '"') {
+                    inDoubleQuotes = false;
+                    hasContent = true; 
+                } else {
+                    currentToken.append(c);
+                }
+            } else {
+                if (c == '\'') {
+                    inSingleQuotes = true;
+                } else if (c == '"') {
+                    inDoubleQuotes = true;
+                } else if (Character.isWhitespace(c)) {
+                    if (currentToken.length() > 0 || hasContent) {
+                        tokens.add(currentToken.toString());
+                        currentToken.setLength(0);
+                        hasContent = false;
+                    }
+                } else {
+                    currentToken.append(c);
+                }
+            }
+        }
+
+        if (currentToken.length() > 0 || hasContent) {
+            tokens.add(currentToken.toString());
+        }
+
+        return tokens;
+    }
+
+    private static String getPathToExecutable(String command) {
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv == null || pathEnv.isEmpty()) {
+            return null;
+        }
+
+        String[] directories = pathEnv.split(File.pathSeparator);
+        for (String directory : directories) {
+            Path filePath = Path.of(directory, command);
+            if (Files.exists(filePath) && Files.isExecutable(filePath)) {
+                return filePath.toAbsolutePath().toString();
+            }
+        }
+        return null;
+    }
+}
