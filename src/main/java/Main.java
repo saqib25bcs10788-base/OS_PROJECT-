@@ -27,7 +27,7 @@ public class Main {
                 continue;
             }
 
-            // Check for output redirection (> or 1>)
+            // Detect stdout redirection (> or 1>)
             String outputFile = null;
             int redirectIndex = -1;
             for (int i = 0; i < tokens.size(); i++) {
@@ -40,7 +40,7 @@ public class Main {
                 }
             }
 
-            // If redirection is present, strip the operator and file path from args
+            // Strip the operator and filename if redirecting
             List<String> commandTokens = tokens;
             if (redirectIndex != -1) {
                 commandTokens = new ArrayList<>(tokens.subList(0, redirectIndex));
@@ -52,7 +52,7 @@ public class Main {
 
             String command = commandTokens.get(0);
 
-            // Handle redirection setup for built-in commands
+            // Handle builtin output redirection setup
             if (outputFile != null && BUILTINS.contains(command)) {
                 File file = new File(outputFile);
                 if (file.getParentFile() != null) {
@@ -95,7 +95,6 @@ public class Main {
                         if (Files.exists(path) && Files.isDirectory(path)) {
                             System.setProperty("user.dir", path.toAbsolutePath().toString());
                         } else {
-                            // cd errors go to stdout per convention/tests here
                             System.out.println("cd: " + targetDir + ": No such file or directory");
                         }
                     }
@@ -127,7 +126,7 @@ public class Main {
                                 file.getParentFile().mkdirs();
                             }
                             pb.redirectOutput(file);
-                            pb.redirectError(ProcessBuilder.Redirect.INHERIT); // Stderr stays on terminal
+                            pb.redirectError(ProcessBuilder.Redirect.INHERIT); // Keep stderr on terminal
                         } else {
                             pb.inheritIO();
                         }
@@ -139,7 +138,7 @@ public class Main {
                     }
                 }
             } finally {
-                // Always restore stdout back to console for builtins
+                // Restore default stdout safely
                 if (System.out != originalOut) {
                     System.out.close();
                     System.setOut(originalOut);
