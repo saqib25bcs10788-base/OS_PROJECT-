@@ -11,8 +11,10 @@ import java.util.Scanner;
 
 public class Main {
     private static File currentDir = new File(System.getProperty("user.dir"));
-    // Register "jobs" here so 'type jobs' works perfectly
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "cd", "pwd", "jobs");
+    
+    // Track job numbers sequentially (though this stage only triggers one job [1])
+    private static int nextJobNumber = 1;
 
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
@@ -148,7 +150,15 @@ public class Main {
 
     private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream) {
         if (args.isEmpty()) return;
-        
+
+        // Check if the command should be run in the background
+        boolean isBackground = false;
+        if (args.get(args.size() - 1).equals("&")) {
+            isBackground = true;
+            args.remove(args.size() - 1); // Clean up the token list
+        }
+
+        if (args.isEmpty()) return;
         String command = args.get(0);
 
         if (command.equals("exit")) {
@@ -163,7 +173,7 @@ public class Main {
                 outStream.println(currentDir.getAbsolutePath());
             }
         } else if (command.equals("jobs")) {
-            // Empty implementation for this stage (produces no output)
+            // Builtin requirement from previous step
         } else if (command.equals("type")) {
             if (args.size() > 1) {
                 String targetCmd = args.get(1);
@@ -248,24 +258,34 @@ public class Main {
                 errStream.println("ls: " + path + ": No such file or directory");
             }
         } else {
+            // External Commands Handler
             try {
                 ProcessBuilder pb = new ProcessBuilder(args);
                 pb.directory(currentDir);
                 Process process = pb.start();
                 
-                try (Scanner procOut = new Scanner(process.getInputStream())) {
-                    while (procOut.hasNextLine()) {
-                        outStream.println(procOut.nextLine());
+                if (isBackground) {
+                    // Extract OS process ID and report job registration
+                    long pid = process.pid();
+                    System.out.println("[" + nextJobNumber + "] " + pid);
+                    nextJobNumber++;
+                    
+                    // Do NOT wait or consume its streams blockingly on the primary thread!
+                    // Let it run concurrently in the background.
+                } else {
+                    // Standard Execution (Foreground)
+                    try (Scanner procOut = new Scanner(process.getInputStream())) {
+                        while (procOut.hasNextLine()) {
+                            outStream.println(procOut.nextLine());
+                        }
                     }
-                }
-                
-                try (Scanner procErr = new Scanner(process.getErrorStream())) {
-                    while (procErr.hasNextLine()) {
-                        errStream.println(procErr.nextLine());
+                    try (Scanner procErr = new Scanner(process.getErrorStream())) {
+                        while (procErr.hasNextLine()) {
+                            errStream.println(procErr.nextLine());
+                        }
                     }
+                    process.waitFor();
                 }
-                
-                process.waitFor();
             } catch (IOException | InterruptedException e) {
                 outStream.println(command + ": command not found");
             }
