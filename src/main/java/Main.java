@@ -24,15 +24,22 @@ public class Main {
                 continue;
             }
 
-            // Split by space
             String[] tokens = input.split(" ");
             List<String> argsList = new ArrayList<>(Arrays.asList(tokens));
 
-            // Check for append redirection operators
+            // Check for redirection operators
             int redirectIdx = -1;
+            boolean appendMode = false; // true for >>, false for >
+
             for (int i = 0; i < argsList.size(); i++) {
-                if (argsList.get(i).equals(">>") || argsList.get(i).equals("1>>")) {
+                String token = argsList.get(i);
+                if (token.equals(">>") || token.equals("1>>")) {
                     redirectIdx = i;
+                    appendMode = true;
+                    break;
+                } else if (token.equals(">") || token.equals("1>")) {
+                    redirectIdx = i;
+                    appendMode = false;
                     break;
                 }
             }
@@ -47,7 +54,8 @@ public class Main {
                         file.getParentFile().mkdirs();
                     }
 
-                    try (FileOutputStream fos = new FileOutputStream(file, true);
+                    // Pass appendMode to FileOutputStream (true = append, false = overwrite)
+                    try (FileOutputStream fos = new FileOutputStream(file, appendMode);
                          PrintStream fileOut = new PrintStream(fos)) {
                         
                         executeCommand(cmdArgs, fileOut);
@@ -83,7 +91,6 @@ public class Main {
                 }
             }
         } else if (command.equals("ls")) {
-            // Robust parsing for ls flags vs directories
             String path = ".";
             for (int i = 1; i < args.size(); i++) {
                 if (!args.get(i).startsWith("-")) {
@@ -102,11 +109,9 @@ public class Main {
                     }
                 }
             } else {
-                // Notice the fix here: dynamically routing errors to System.err instead of outputStream
                 System.err.println("ls: " + path + ": No such file or directory");
             }
         } else {
-            // External command routing
             try {
                 ProcessBuilder pb = new ProcessBuilder(args);
                 Process process = pb.start();
