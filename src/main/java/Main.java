@@ -13,6 +13,7 @@ public class Main {
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
         PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
 
         while (true) {
             System.out.print("$ ");
@@ -27,20 +28,29 @@ public class Main {
                 continue;
             }
 
-            // Detect stdout redirection (> or 1>)
-            String outputFile = null;
+            // Track redirection configurations
+            String stdoutFile = null;
+            String stderrFile = null;
             int redirectIndex = -1;
+
             for (int i = 0; i < tokens.size(); i++) {
-                if (tokens.get(i).equals(">") || tokens.get(i).equals("1>")) {
+                String token = tokens.get(i);
+                if (token.equals(">") || token.equals("1>")) {
                     redirectIndex = i;
                     if (i + 1 < tokens.size()) {
-                        outputFile = tokens.get(i + 1);
+                        stdoutFile = tokens.get(i + 1);
+                    }
+                    break;
+                } else if (token.equals("2>")) {
+                    redirectIndex = i;
+                    if (i + 1 < tokens.size()) {
+                        stderrFile = tokens.get(i + 1);
                     }
                     break;
                 }
             }
 
-            // Strip the operator and filename if redirecting
+            // Isolate clean command args if a redirection operator was found
             List<String> commandTokens = tokens;
             if (redirectIndex != -1) {
                 commandTokens = new ArrayList<>(tokens.subList(0, redirectIndex));
@@ -52,14 +62,18 @@ public class Main {
 
             String command = commandTokens.get(0);
 
-            // Handle builtin output redirection setup
-            if (outputFile != null && BUILTINS.contains(command)) {
-                File file = new File(outputFile);
-                if (file.getParentFile() != null) {
-                    file.getParentFile().mkdirs();
+            // Handle redirection setups for shell builtins
+            if (BUILTINS.contains(command)) {
+                if (stdoutFile != null) {
+                    File file = new File(stdoutFile);
+                    if (file.getParentFile() != null) file.getParentFile().mkdirs();
+                    System.setOut(new PrintStream(file));
                 }
-                PrintStream fileOut = new PrintStream(file);
-                System.setOut(fileOut);
+                if (stderrFile != null) {
+                    File file = new File(stderrFile);
+                    if (file.getParentFile() != null) file.getParentFile().mkdirs();
+                    System.setErr(new PrintStream(file));
+                }
             }
 
             try {
@@ -95,7 +109,7 @@ public class Main {
                         if (Files.exists(path) && Files.isDirectory(path)) {
                             System.setProperty("user.dir", path.toAbsolutePath().toString());
                         } else {
-                            System.out.println("cd: " + targetDir + ": No such file or directory");
+                            System.err.println("cd: " + targetDir + ": No such file or directory");
                         }
                     }
                 }
@@ -120,13 +134,16 @@ public class Main {
                         ProcessBuilder pb = new ProcessBuilder(commandTokens);
                         pb.directory(new File(System.getProperty("user.dir")));
                         
-                        if (outputFile != null) {
-                            File file = new File(outputFile);
-                            if (file.getParentFile() != null) {
-                                file.getParentFile().mkdirs();
-                            }
+                        if (stdoutFile != null) {
+                            File file = new File(stdoutFile);
+                            if (file.getParentFile() != null) file.getParentFile().mkdirs();
                             pb.redirectOutput(file);
-                            pb.redirectError(ProcessBuilder.Redirect.INHERIT); // Keep stderr on terminal
+                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        } else if (stderrFile != null) {
+                            File file = new File(stderrFile);
+                            if (file.getParentFile() != null) file.getParentFile().mkdirs();
+                            pb.redirectError(file);
+                            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         } else {
                             pb.inheritIO();
                         }
@@ -134,14 +151,18 @@ public class Main {
                         Process process = pb.start();
                         process.waitFor(); 
                     } else {
-                        System.out.println(command + ": command not found");
+                        System.err.println(command + ": command not found");
                     }
                 }
             } finally {
-                // Restore default stdout safely
+                // Restore standard system outputs back to the native console
                 if (System.out != originalOut) {
                     System.out.close();
                     System.setOut(originalOut);
+                }
+                if (System.err != originalErr) {
+                    System.out.close();
+                    System.setErr(originalErr);
                 }
             }
         }
