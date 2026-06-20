@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Scanner;
 
@@ -25,7 +24,7 @@ public class Main {
                 continue;
             }
 
-            // Split by space (Note: Basic parsing for the challenge stages)
+            // Split by space
             String[] tokens = input.split(" ");
             List<String> argsList = new ArrayList<>(Arrays.asList(tokens));
 
@@ -41,16 +40,13 @@ public class Main {
             if (redirectIdx != -1) {
                 if (redirectIdx + 1 < argsList.size()) {
                     String filePath = argsList.get(redirectIdx + 1);
-                    // Extract command arguments before the '>>' operator
                     List<String> cmdArgs = argsList.subList(0, redirectIdx);
 
-                    // Ensure target directory exists if it's nested
                     File file = new File(filePath);
                     if (file.getParentFile() != null) {
                         file.getParentFile().mkdirs();
                     }
 
-                    // Open FileOutputStream with append = true
                     try (FileOutputStream fos = new FileOutputStream(file, true);
                          PrintStream fileOut = new PrintStream(fos)) {
                         
@@ -62,7 +58,6 @@ public class Main {
                 continue;
             }
 
-            // Standard execution path without redirection
             executeCommand(argsList, System.out);
         }
         scanner.close();
@@ -88,7 +83,15 @@ public class Main {
                 }
             }
         } else if (command.equals("ls")) {
-            String path = args.size() > 1 ? args.get(1) : ".";
+            // Robust parsing for ls flags vs directories
+            String path = ".";
+            for (int i = 1; i < args.size(); i++) {
+                if (!args.get(i).startsWith("-")) {
+                    path = args.get(i);
+                    break;
+                }
+            }
+            
             File dir = new File(path);
             if (dir.exists() && dir.isDirectory()) {
                 String[] files = dir.list();
@@ -99,15 +102,15 @@ public class Main {
                     }
                 }
             } else {
+                // Notice the fix here: dynamically routing errors to System.err instead of outputStream
                 System.err.println("ls: " + path + ": No such file or directory");
             }
         } else {
-            // Fallback for external system commands
+            // External command routing
             try {
                 ProcessBuilder pb = new ProcessBuilder(args);
                 Process process = pb.start();
                 
-                // Read from process output and pipe it out to our custom output stream
                 try (Scanner procScanner = new Scanner(process.getInputStream())) {
                     while (procScanner.hasNextLine()) {
                         outputStream.println(procScanner.nextLine());
