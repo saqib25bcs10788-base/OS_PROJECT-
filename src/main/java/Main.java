@@ -8,7 +8,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Scanner;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 public class Main {
     private static final Set<String> BUILTINS = Set.of("echo", "exit", "type", "pwd", "cd", "jobs");
@@ -146,13 +145,14 @@ public class Main {
                     Iterator<Job> it = jobTable.iterator();
                     while (it.hasNext()) {
                         Job job = it.next();
-                        boolean isAlive = job.process.isAlive();
-                        if (isAlive) {
-                            try {
-                                isAlive = !job.process.waitFor(0, TimeUnit.MILLISECONDS);
-                            } catch (InterruptedException e) {
-                                isAlive = job.process.isAlive();
-                            }
+                        
+                        // FIX: Use explicit exit value checking to beat process cache latency
+                        boolean isAlive = true;
+                        try {
+                            job.process.exitValue();
+                            isAlive = false; 
+                        } catch (IllegalThreadStateException e) {
+                            isAlive = true;
                         }
 
                         if (!isAlive) {
@@ -244,7 +244,6 @@ public class Main {
                         Process process = pb.start();
                         
                         if (isBackground) {
-                            // FIX: Dynamic Job ID allocation Strategy
                             int jobId = 1;
                             if (!jobTable.isEmpty()) {
                                 int maxId = 0;
@@ -286,13 +285,14 @@ public class Main {
         boolean changed = false;
         while (it.hasNext()) {
             Job job = it.next();
-            boolean isAlive = job.process.isAlive();
-            if (isAlive) {
-                try {
-                    isAlive = !job.process.waitFor(0, TimeUnit.MILLISECONDS);
-                } catch (InterruptedException e) {
-                    isAlive = job.process.isAlive();
-                }
+            
+            // FIX: Use deterministic exit state parsing here as well
+            boolean isAlive = true;
+            try {
+                job.process.exitValue();
+                isAlive = false;
+            } catch (IllegalThreadStateException e) {
+                isAlive = true;
             }
 
             if (!isAlive) {
