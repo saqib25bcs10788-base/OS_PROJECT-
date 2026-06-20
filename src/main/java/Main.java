@@ -10,6 +10,9 @@ import java.util.List;
 import java.util.Scanner;
 
 public class Main {
+    // Track the shell's active working directory globally
+    private static File currentDir = new File(System.getProperty("user.dir"));
+
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
 
@@ -24,7 +27,6 @@ public class Main {
                 continue;
             }
 
-            // Parse inputs properly keeping quoted sections intact
             List<String> argsList = parseArguments(input);
             if (argsList.isEmpty()) {
                 continue;
@@ -65,7 +67,12 @@ public class Main {
                     String filePath = argsList.get(redirectIdx + 1);
                     List<String> cmdArgs = argsList.subList(0, redirectIdx);
 
+                    // Make path relative to shell's current working directory if it's not absolute
                     File file = new File(filePath);
+                    if (!file.isAbsolute()) {
+                        file = new File(currentDir, filePath);
+                    }
+
                     if (file.getParentFile() != null) {
                         file.getParentFile().mkdirs();
                     }
@@ -90,7 +97,6 @@ public class Main {
         scanner.close();
     }
 
-    // A robust argument parser that handles simple single/double quoting blocks
     private static List<String> parseArguments(String input) {
         List<String> result = new ArrayList<>();
         StringBuilder currentToken = new StringBuilder();
@@ -102,16 +108,15 @@ public class Main {
 
             if (inSingleQuotes) {
                 if (c == '\'') {
-                    inSingleQuotes = false; // Closed single quote
+                    inSingleQuotes = false;
                 } else {
                     currentToken.append(c);
                 }
             } else if (inDoubleQuotes) {
                 if (c == '"') {
-                    inDoubleQuotes = false; // Closed double quote
+                    inDoubleQuotes = false;
                 } else if (c == '\\' && i + 1 < input.length() && 
                           (input.charAt(i + 1) == '"' || input.charAt(i + 1) == '\\')) {
-                    // Handle escaped quotes or backslashes inside double quotes
                     currentToken.append(input.charAt(i + 1));
                     i++;
                 } else {
@@ -128,7 +133,6 @@ public class Main {
                         currentToken.setLength(0);
                     }
                 } else if (c == '\\' && i + 1 < input.length()) {
-                    // Unquoted backslash escape character
                     currentToken.append(input.charAt(i + 1));
                     i++;
                 } else {
@@ -152,10 +156,38 @@ public class Main {
         } else if (command.equals("echo")) {
             String result = String.join(" ", args.subList(1, args.size()));
             outStream.println(result);
+        } else if (command.equals("cd")) {
+            String path = args.size() > 1 ? args.get(1) : "~";
+            
+            // Handle home directory expansion (~ or empty cd)
+            if (path.equals("~")) {
+                path = System.getenv("HOME");
+            }
+
+            File targetDir = new File(path);
+            if (!targetDir.isAbsolute()) {
+                targetDir = new File(currentDir, path);
+            }
+
+            try {
+                // Canonical path cleans up relative pieces like '.' and '..'
+                targetDir = targetDir.getCanonicalFile();
+                if (targetDir.exists() && targetDir.isDirectory()) {
+                    currentDir = targetDir;
+                } else {
+                    errStream.println("cd: " + args.get(1) + ": No such file or directory");
+                }
+            } catch (IOException e) {
+                errStream.println("cd: " + args.get(1) + ": No such file or directory");
+            }
         } else if (command.equals("cat")) {
             for (int i = 1; i < args.size(); i++) {
+                File targetFile = new File(args.get(i));
+                if (!targetFile.isAbsolute()) {
+                    targetFile = new File(currentDir, args.get(i));
+                }
                 try {
-                    String content = Files.readString(Paths.get(args.get(i)));
+                    String content = Files.readString(targetFile.toPath());
                     outStream.print(content);
                 } catch (IOException e) {
                     errStream.println("cat: " + args.get(i) + ": No such file or directory");
@@ -171,6 +203,10 @@ public class Main {
             }
             
             File dir = new File(path);
+            if (!dir.isAbsolute()) {
+                dir = new File(currentDir, path);
+            }
+
             if (dir.exists() && dir.isDirectory()) {
                 String[] files = dir.list();
                 if (files != null) {
@@ -185,6 +221,8 @@ public class Main {
         } else {
             try {
                 ProcessBuilder pb = new ProcessBuilder(args);
+                // CRITICAL: Set the active working directory for the spawned external commands!
+                pb.directory(currentDir);
                 Process process = pb.start();
                 
                 try (Scanner procOut = new Scanner(process.getInputStream())) {
