@@ -116,7 +116,21 @@ public class Main {
                     currentToken.append(c);
                 }
             } else if (inDoubleQuotes) {
-                if (c == '"') {
+                if (c == '\\') {
+                    // Peek at the next character inside double quotes
+                    if (i + 1 < input.length()) {
+                        char nextChar = input.charAt(i + 1);
+                        if (nextChar == '"' || nextChar == '\\' || nextChar == '$' || nextChar == '`') {
+                            currentToken.append(nextChar);
+                            i++; // Skip the next character since we consumed it here
+                        } else {
+                            currentToken.append(c); // Treat backslash literally
+                        }
+                    } else {
+                        currentToken.append(c);
+                    }
+                    hasContent = true;
+                } else if (c == '"') {
                     inDoubleQuotes = false;
                     hasContent = true; 
                 } else {
