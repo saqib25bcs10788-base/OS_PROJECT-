@@ -28,7 +28,6 @@ public class Main {
                 continue;
             }
 
-            // Track redirection configurations
             String stdoutFile = null;
             String stderrFile = null;
             int redirectIndex = -1;
@@ -50,7 +49,6 @@ public class Main {
                 }
             }
 
-            // Isolate clean command args if a redirection operator was found
             List<String> commandTokens = tokens;
             if (redirectIndex != -1) {
                 commandTokens = new ArrayList<>(tokens.subList(0, redirectIndex));
@@ -62,17 +60,22 @@ public class Main {
 
             String command = commandTokens.get(0);
 
-            // Handle redirection setups for shell builtins
+            PrintStream fileOut = null;
+            PrintStream fileErr = null;
+
+            // Safely open the file streams only for built-in operations
             if (BUILTINS.contains(command)) {
                 if (stdoutFile != null) {
                     File file = new File(stdoutFile);
                     if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                    System.setOut(new PrintStream(file));
+                    fileOut = new PrintStream(file);
+                    System.setOut(fileOut);
                 }
                 if (stderrFile != null) {
                     File file = new File(stderrFile);
                     if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                    System.setErr(new PrintStream(file));
+                    fileErr = new PrintStream(file);
+                    System.setErr(fileErr);
                 }
             }
 
@@ -155,13 +158,13 @@ public class Main {
                     }
                 }
             } finally {
-                // Restore standard system outputs back to the native console
-                if (System.out != originalOut) {
-                    System.out.close();
+                // Explicitly close the specific file streams, leaving console streams alone!
+                if (fileOut != null) {
+                    fileOut.close();
                     System.setOut(originalOut);
                 }
-                if (System.err != originalErr) {
-                    System.out.close();
+                if (fileErr != null) {
+                    fileErr.close();
                     System.setErr(originalErr);
                 }
             }
