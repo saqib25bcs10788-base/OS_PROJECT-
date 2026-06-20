@@ -4,20 +4,24 @@ public class Main {
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
 
-        // Continuous loop to keep the shell running
         while (true) {
             System.out.print("$ ");
-
-            // Read the user's input
             String input = scanner.nextLine();
 
-            // Check if the command is the 'exit' builtin
-            if (input.equals("exit 0") || input.equals("exit")) {
-                break; // Break the loop to terminate the program gracefully
+            // Handle exit builtin
+            if (input.equals("exit") || input.equals("exit 0")) {
+                break;
+            } 
+            // Handle echo builtin
+            else if (input.startsWith("echo ")) {
+                // "echo " is 5 characters long, so we grab everything from index 5 onwards
+                String arguments = input.substring(5);
+                System.out.println(arguments);
+            } 
+            // Handle invalid commands
+            else {
+                System.out.println(input + ": command not found");
             }
-
-            // If it's not exit, treat it as an invalid command for now
-            System.out.println(input + ": command not found");
         }
     }
 }
