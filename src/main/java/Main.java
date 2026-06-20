@@ -35,10 +35,20 @@ public class Main {
             else if (command.equals("cd")) {
                 if (tokens.length > 1) {
                     String targetDir = tokens[1];
-                    Path path = Path.of(targetDir);
+                    Path path;
+                    
+                    // Check if path is absolute, otherwise resolve it relative to current user.dir
+                    if (targetDir.startsWith("/")) {
+                        path = Path.of(targetDir);
+                    } else {
+                        path = Path.of(System.getProperty("user.dir"), targetDir);
+                    }
+                    
+                    // Normalize to clean up "." and ".." components
+                    path = path.normalize();
                     
                     if (Files.exists(path) && Files.isDirectory(path)) {
-                        System.setProperty("user.dir", path.toAbsolutePath().normalize().toString());
+                        System.setProperty("user.dir", path.toAbsolutePath().toString());
                     } else {
                         System.out.println("cd: " + targetDir + ": No such file or directory");
                     }
@@ -67,29 +77,7 @@ public class Main {
                     }
 
                     ProcessBuilder pb = new ProcessBuilder(commandList);
-                    pb.inheritIO();
-                    Process process = pb.start();
-                    process.waitFor(); 
-                } else {
-                    System.out.println(input + ": command not found");
-                }
-            }
-        }
-    }
-
-    private static String getPathToExecutable(String command) {
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv == null || pathEnv.isEmpty()) {
-            return null;
-        }
-
-        String[] directories = pathEnv.split(File.pathSeparator);
-        for (String directory : directories) {
-            Path filePath = Path.of(directory, command);
-            if (Files.exists(filePath) && Files.isExecutable(filePath)) {
-                return filePath.toAbsolutePath().toString();
-            }
-        }
-        return null;
-    }
-}
+                    
+                    // Ensure the external process runs in our simulated current working directory
+                    pb.directory(new File(System.getProperty("user.dir")));
+                    pb.
