@@ -14,6 +14,22 @@ public class Main {
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "cd", "pwd", "jobs");
     private static int nextJobNumber = 1;
 
+    // Track active background processes
+    private static class Job {
+        int id;
+        long pid;
+        String command;
+        String status;
+
+        Job(int id, long pid, String command, String status) {
+            this.id = id;
+            this.pid = pid;
+            this.command = command;
+            this.status = status;
+        }
+    }
+    private static final List<Job> backgroundJobs = new ArrayList<>();
+
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
 
@@ -149,6 +165,9 @@ public class Main {
     private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream, boolean isRedirected) {
         if (args.isEmpty()) return;
 
+        // Capture a clean version of the command string before modifying args
+        String rawFullCommandString = String.join(" ", args);
+
         // Detect if the command should run in the background
         boolean isBackground = false;
         if (args.get(args.size() - 1).equals("&")) {
@@ -171,7 +190,12 @@ public class Main {
                 outStream.println(currentDir.getAbsolutePath());
             }
         } else if (command.equals("jobs")) {
-            // Empty implementation
+            // Print background jobs in matching formatting
+            for (Job job : backgroundJobs) {
+                // Format requires status field padded to 24 chars left-justified
+                String statusPadded = String.format("%-24s", job.status);
+                outStream.println("[" + job.id + "]+  " + statusPadded + job.command);
+            }
         } else if (command.equals("type")) {
             if (args.size() > 1) {
                 String targetCmd = args.get(1);
@@ -218,7 +242,6 @@ public class Main {
                 errStream.println("cd: " + args.get(1) + ": No such file or directory");
             }
         } else if (command.equals("cat") && !isBackground && isRedirected) {
-            // Internal cat fallback if explicitly redirected to a file
             for (int i = 1; i < args.size(); i++) {
                 File targetFile = new File(args.get(i));
                 if (!targetFile.isAbsolute()) {
@@ -232,7 +255,6 @@ public class Main {
                 }
             }
         } else if (command.equals("ls") && !isBackground && isRedirected) {
-            // Internal ls fallback if explicitly redirected to a file
             String path = ".";
             for (int i = 1; i < args.size(); i++) {
                 if (!args.get(i).startsWith("-")) {
@@ -262,7 +284,6 @@ public class Main {
                 pb.directory(currentDir);
                 
                 if (isRedirected) {
-                    // For file redirections, configure streams manually
                     Process process = pb.start();
                     try (Scanner procOut = new Scanner(process.getInputStream())) {
                         while (procOut.hasNextLine()) {
@@ -276,15 +297,16 @@ public class Main {
                     }
                     process.waitFor();
                 } else {
-                    // Standard terminal commands (foreground & background) inherit terminal streams
                     pb.inheritIO();
                     Process process = pb.start();
                     
                     if (isBackground) {
                         long pid = process.pid();
                         System.out.println("[" + nextJobNumber + "] " + pid);
+                        
+                        // Register the new job globally before incrementing
+                        backgroundJobs.add(new Job(nextJobNumber, pid, rawFullCommandString, "Running"));
                         nextJobNumber++;
-                        // Return control to terminal loop immediately
                     } else {
                         process.waitFor();
                     }
