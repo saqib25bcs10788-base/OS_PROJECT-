@@ -1,4 +1,5 @@
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -65,18 +66,36 @@ public class Main {
 
             String stdoutFile = null;
             String stderrFile = null;
+            boolean isAppend = false;
             int redirectIndex = -1;
 
+            // FIX: Recognize both truncate and append redirection operators
             for (int i = 0; i < tokens.size(); i++) {
                 String token = tokens.get(i);
                 if (token.equals(">") || token.equals("1>")) {
                     redirectIndex = i;
+                    isAppend = false;
+                    if (i + 1 < tokens.size()) {
+                        stdoutFile = tokens.get(i + 1);
+                    }
+                    break;
+                } else if (token.equals(">>")) {
+                    redirectIndex = i;
+                    isAppend = true;
                     if (i + 1 < tokens.size()) {
                         stdoutFile = tokens.get(i + 1);
                     }
                     break;
                 } else if (token.equals("2>")) {
                     redirectIndex = i;
+                    isAppend = false;
+                    if (i + 1 < tokens.size()) {
+                        stderrFile = tokens.get(i + 1);
+                    }
+                    break;
+                } else if (token.equals("2>>")) {
+                    redirectIndex = i;
+                    isAppend = true;
                     if (i + 1 < tokens.size()) {
                         stderrFile = tokens.get(i + 1);
                     }
@@ -102,13 +121,14 @@ public class Main {
                 if (stdoutFile != null) {
                     File file = new File(stdoutFile);
                     if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                    fileOut = new PrintStream(file);
+                    // Pass true to FileOutputStream constructor to enable append mode
+                    fileOut = new PrintStream(new FileOutputStream(file, isAppend));
                     System.setOut(fileOut);
                 }
                 if (stderrFile != null) {
                     File file = new File(stderrFile);
                     if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                    fileErr = new PrintStream(file);
+                    fileErr = new PrintStream(new FileOutputStream(file, isAppend));
                     System.setErr(fileErr);
                 }
             }
@@ -189,12 +209,21 @@ public class Main {
                         if (stdoutFile != null) {
                             File file = new File(stdoutFile);
                             if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                            pb.redirectOutput(file);
+                            // FIX: Use ProcessBuilder's appendTo or redirectOutput depending on isAppend flag
+                            if (isAppend) {
+                                pb.redirectOutput(ProcessBuilder.Redirect.appendTo(file));
+                            } else {
+                                pb.redirectOutput(file);
+                            }
                             pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                         } else if (stderrFile != null) {
                             File file = new File(stderrFile);
                             if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                            pb.redirectError(file);
+                            if (isAppend) {
+                                pb.redirectError(ProcessBuilder.Redirect.appendTo(file));
+                            } else {
+                                pb.redirectError(file);
+                            }
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         } else {
                             if (isBackground) {
