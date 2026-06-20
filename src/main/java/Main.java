@@ -27,19 +27,32 @@ public class Main {
             String[] tokens = input.split(" ");
             List<String> argsList = new ArrayList<>(Arrays.asList(tokens));
 
-            // Check for redirection operators
+            // Track redirection operator configurations
             int redirectIdx = -1;
-            boolean appendMode = false; // true for >>, false for >
+            boolean appendMode = false;
+            boolean isStderr = false; // Flag to check if we are redirecting stderr (fd 2)
 
             for (int i = 0; i < argsList.size(); i++) {
                 String token = argsList.get(i);
                 if (token.equals(">>") || token.equals("1>>")) {
                     redirectIdx = i;
                     appendMode = true;
+                    isStderr = false;
                     break;
                 } else if (token.equals(">") || token.equals("1>")) {
                     redirectIdx = i;
                     appendMode = false;
+                    isStderr = false;
+                    break;
+                } else if (token.equals("2>")) {
+                    redirectIdx = i;
+                    appendMode = false;
+                    isStderr = true;
+                    break;
+                } else if (token.equals("2>>")) {
+                    redirectIdx = i;
+                    appendMode = true;
+                    isStderr = true;
                     break;
                 }
             }
@@ -54,11 +67,15 @@ public class Main {
                         file.getParentFile().mkdirs();
                     }
 
-                    // Pass appendMode to FileOutputStream (true = append, false = overwrite)
                     try (FileOutputStream fos = new FileOutputStream(file, appendMode);
                          PrintStream fileOut = new PrintStream(fos)) {
                         
-                        executeCommand(cmdArgs, fileOut);
+                        // Pass streams explicitly depending on whether it's stdout or stderr redirection
+                        if (isStderr) {
+                            executeCommand(cmdArgs, System.out, fileOut);
+                        } else {
+                            executeCommand(cmdArgs, fileOut, System.err);
+                        }
                     } catch (IOException e) {
                         System.err.println("Error writing to file: " + e.getMessage());
                     }
@@ -66,12 +83,12 @@ public class Main {
                 continue;
             }
 
-            executeCommand(argsList, System.out);
+            executeCommand(argsList, System.out, System.err);
         }
         scanner.close();
     }
 
-    private static void executeCommand(List<String> args, PrintStream outputStream) {
+    private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream) {
         if (args.isEmpty()) return;
         
         String command = args.get(0);
@@ -80,14 +97,14 @@ public class Main {
             System.exit(0);
         } else if (command.equals("echo")) {
             String result = String.join(" ", args.subList(1, args.size()));
-            outputStream.println(result);
+            outStream.println(result);
         } else if (command.equals("cat")) {
             for (int i = 1; i < args.size(); i++) {
                 try {
                     String content = Files.readString(Paths.get(args.get(i)));
-                    outputStream.print(content);
+                    outStream.print(content);
                 } catch (IOException e) {
-                    System.err.println("cat: " + args.get(i) + ": No such file or directory");
+                    errStream.println("cat: " + args.get(i) + ": No such file or directory");
                 }
             }
         } else if (command.equals("ls")) {
@@ -105,25 +122,35 @@ public class Main {
                 if (files != null) {
                     Arrays.sort(files);
                     for (String file : files) {
-                        outputStream.println(file);
+                        outStream.println(file);
                     }
                 }
             } else {
-                System.err.println("ls: " + path + ": No such file or directory");
+                errStream.println("ls: " + path + ": No such file or directory");
             }
         } else {
+            // External command routing with dual stream support
             try {
                 ProcessBuilder pb = new ProcessBuilder(args);
                 Process process = pb.start();
                 
-                try (Scanner procScanner = new Scanner(process.getInputStream())) {
-                    while (procScanner.hasNextLine()) {
-                        outputStream.println(procScanner.nextLine());
+                // Read normal stdout
+                try (Scanner procOut = new Scanner(process.getInputStream())) {
+                    while (procOut.hasNextLine()) {
+                        outStream.println(procOut.nextLine());
                     }
                 }
+                
+                // Read error stream (stderr)
+                try (Scanner procErr = new Scanner(process.getErrorStream())) {
+                    while (procErr.hasNextLine()) {
+                        errStream.println(procErr.nextLine());
+                    }
+                }
+                
                 process.waitFor();
             } catch (IOException | InterruptedException e) {
-                System.out.println(command + ": command not found");
+                outStream.println(command + ": command not found");
             }
         }
     }
