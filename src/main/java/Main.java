@@ -36,7 +36,6 @@ public class Main {
         PrintStream originalErr = System.err;
 
         while (true) {
-            // Automatic reaping before displaying the prompt
             reapBeforePrompt();
 
             System.out.print("$ ");
@@ -198,7 +197,12 @@ public class Main {
                             pb.redirectError(file);
                             pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                         } else {
-                            if (!isBackground) {
+                            // FIX: Background processes must still inherit stdout/stderr streams to write to terminal
+                            if (isBackground) {
+                                pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                                pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+                            } else {
                                 pb.inheritIO();
                             }
                         }
@@ -219,7 +223,6 @@ public class Main {
                     }
                 }
             } finally {
-                // Fixed typo: reset streams properly and close custom file streams safely
                 if (fileOut != null) {
                     fileOut.close();
                 }
