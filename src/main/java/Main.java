@@ -7,8 +7,7 @@ import java.util.Scanner;
 import java.util.Set;
 
 public class Main {
-    // Add "pwd" to the set of supported builtins
-    private static final Set<String> BUILTINS = Set.of("echo", "exit", "type", "pwd");
+    private static final Set<String> BUILTINS = Set.of("echo", "exit", "type", "pwd", "cd");
 
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
@@ -30,9 +29,20 @@ public class Main {
             else if (command.equals("echo")) {
                 System.out.println(input.substring(5));
             } 
-            // Handle pwd builtin
             else if (command.equals("pwd")) {
                 System.out.println(System.getProperty("user.dir"));
+            }
+            else if (command.equals("cd")) {
+                if (tokens.length > 1) {
+                    String targetDir = tokens[1];
+                    Path path = Path.of(targetDir);
+                    
+                    if (Files.exists(path) && Files.isDirectory(path)) {
+                        System.setProperty("user.dir", path.toAbsolutePath().normalize().toString());
+                    } else {
+                        System.out.println("cd: " + targetDir + ": No such file or directory");
+                    }
+                }
             }
             else if (command.equals("type")) {
                 String commandToCheck = tokens[1];
