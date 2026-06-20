@@ -63,6 +63,27 @@ public class Main {
                 continue;
             }
 
+            // Detect Pipeline Operator '|'
+            int pipeIndex = -1;
+            for (int i = 0; i < tokens.size(); i++) {
+                if (tokens.get(i).equals("|")) {
+                    pipeIndex = i;
+                    break;
+                }
+            }
+
+            if (pipeIndex != -1) {
+                // Split tokens into left and right commands
+                List<String> leftTokens = new ArrayList<>(tokens.subList(0, pipeIndex));
+                List<String> rightTokens = new ArrayList<>(tokens.subList(pipeIndex + 1, tokens.size()));
+                
+                if (!leftTokens.isEmpty() && !rightTokens.isEmpty()) {
+                    executePipeline(leftTokens, rightTokens);
+                }
+                continue;
+            }
+
+            // Fallthrough for single command processing logic
             String stdoutFile = null;
             String stderrFile = null;
             boolean isAppend = false;
@@ -145,8 +166,6 @@ public class Main {
                     Iterator<Job> it = jobTable.iterator();
                     while (it.hasNext()) {
                         Job job = it.next();
-                        
-                        // FIX: Use explicit exit value checking to beat process cache latency
                         boolean isAlive = true;
                         try {
                             job.process.exitValue();
@@ -280,13 +299,48 @@ public class Main {
         }
     }
 
+    /**
+     * Executes pipelines natively using ProcessBuilder.startPipeline.
+     */
+    private static void executePipeline(List<String> cmd1, List<String> cmd2) throws Exception {
+        String path1 = getPathToExecutable(cmd1.get(0));
+        String path2 = getPathToExecutable(cmd2.get(0));
+        
+        if (path1 == null) {
+            System.err.println(cmd1.get(0) + ": command not found");
+            return;
+        }
+        if (path2 == null) {
+            System.err.println(cmd2.get(0) + ": command not found");
+            return;
+        }
+
+        ProcessBuilder pb1 = new ProcessBuilder(cmd1);
+        ProcessBuilder pb2 = new ProcessBuilder(cmd2);
+
+        pb1.directory(new File(System.getProperty("user.dir")));
+        pb2.directory(new File(System.getProperty("user.dir")));
+
+        // Configure streams: inherit terminal inputs/outputs across boundaries
+        pb1.redirectInput(ProcessBuilder.Redirect.INHERIT);
+        pb1.redirectError(ProcessBuilder.Redirect.INHERIT);
+        pb2.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+        pb2.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+        List<ProcessBuilder> builders = List.of(pb1, pb2);
+        List<Process> processes = ProcessBuilder.startPipeline(builders);
+
+        // Wait completely for the terminal process chain to finish execution
+        for (Process p : processes) {
+            p.waitFor();
+        }
+    }
+
     private static void reapBeforePrompt() {
         Iterator<Job> it = jobTable.iterator();
         boolean changed = false;
         while (it.hasNext()) {
             Job job = it.next();
-            
-            // FIX: Use deterministic exit state parsing here as well
             boolean isAlive = true;
             try {
                 job.process.exitValue();
