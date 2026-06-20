@@ -25,6 +25,7 @@ public class Main {
                 continue;
             }
             
+            // The first token is our command/executable name (quotes already stripped by parser)
             String command = tokens.get(0);
 
             if (command.equals("exit")) {
@@ -79,6 +80,7 @@ public class Main {
                 }
             } 
             else {
+                // Pass the unquoted command name directly to find its path in the system
                 String fullPath = getPathToExecutable(command);
                 if (fullPath != null) {
                     ProcessBuilder pb = new ProcessBuilder(tokens);
@@ -117,14 +119,13 @@ public class Main {
                 }
             } else if (inDoubleQuotes) {
                 if (c == '\\') {
-                    // Peek at the next character inside double quotes
                     if (i + 1 < input.length()) {
                         char nextChar = input.charAt(i + 1);
                         if (nextChar == '"' || nextChar == '\\' || nextChar == '$' || nextChar == '`') {
                             currentToken.append(nextChar);
-                            i++; // Skip the next character since we consumed it here
+                            i++; 
                         } else {
-                            currentToken.append(c); // Treat backslash literally
+                            currentToken.append(c); 
                         }
                     } else {
                         currentToken.append(c);
