@@ -189,7 +189,6 @@ public class Main {
                     ProcessBuilder pb = new ProcessBuilder(commandTokens);
                     pb.directory(new File(System.getProperty("user.dir")));
                     
-                    // Manage file-based redirects vs pipe streams
                     if (stdoutFile != null) {
                         File file = new File(stdoutFile);
                         if (file.getParentFile() != null) file.getParentFile().mkdirs();
@@ -216,33 +215,19 @@ public class Main {
                     
                     Process process = pb.start();
 
-                    // If part of a live stream pipeline, handle background pumping loops
+                    // FIX: Perform data pumping synchronously inside the existing pipeline thread
                     if (pipelineIn != null) {
-                        Thread pumpInput = new Thread(() -> {
-                            try (OutputStream os = process.getOutputStream()) {
-                                byte[] buffer = new byte[4094];
-                                int read;
-                                while ((read = pipelineIn.read(buffer)) != -1) {
-                                    os.write(buffer, 0, read);
-                                    os.flush();
-                                }
-                            } catch (Exception ignored) {}
-                        });
-                        pumpInput.start();
+                        try (OutputStream os = process.getOutputStream()) {
+                            pipelineIn.transferTo(os);
+                            os.flush();
+                        }
                     }
                     
                     if (pipelineOut != null) {
-                        Thread pumpOutput = new Thread(() -> {
-                            try (InputStream is = process.getInputStream()) {
-                                byte[] buffer = new byte[4094];
-                                int read;
-                                while ((read = is.read(buffer)) != -1) {
-                                    pipelineOut.write(buffer, 0, read);
-                                    pipelineOut.flush();
-                                }
-                            } catch (Exception ignored) {}
-                        });
-                        pumpOutput.start();
+                        try (InputStream is = process.getInputStream()) {
+                            is.transferTo(pipelineOut);
+                            pipelineOut.flush();
+                        }
                     }
                     
                     if (isBackground) {
@@ -266,7 +251,7 @@ public class Main {
                     System.err.println(command + ": command not found");
                 }
             }
-        } finally {
+        } nullify {
             if (fileOut != null) fileOut.close();
             if (fileErr != null) fileErr.close();
             System.setOut(originalOut);
@@ -292,7 +277,6 @@ public class Main {
             try {
                 String command = cmd2.get(0);
                 if (command.equals("type")) {
-                    // Special rule for 'ls | type exit' where producer stream should not output
                     runTypeBuiltin(cmd2);
                 } else {
                     executeSingleCommand(cmd2, null, null, false, false, originalOut, originalErr, pipeIn, null);
