@@ -17,14 +17,16 @@ public class Main {
     private static class Job {
         int id;
         long pid;
-        String command;
+        String command; // Stores command without the trailing '&'
         String status;
+        Process process; // Kept to track when the background task terminates
 
-        Job(int id, long pid, String command, String status) {
+        Job(int id, long pid, String command, String status, Process process) {
             this.id = id;
             this.pid = pid;
             this.command = command;
             this.status = status;
+            this.process = process;
         }
     }
     private static final List<Job> backgroundJobs = new ArrayList<>();
@@ -164,15 +166,15 @@ public class Main {
     private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream, boolean isRedirected) {
         if (args.isEmpty()) return;
 
-        // Capture a clean version of the command string before modifying args
-        String rawFullCommandString = String.join(" ", args);
-
         // Detect if the command should run in the background
         boolean isBackground = false;
         if (args.get(args.size() - 1).equals("&")) {
             isBackground = true;
             args.remove(args.size() - 1);
         }
+
+        // Capture a clean version of the command string without the trailing '&'
+        String cleanCommandString = String.join(" ", args);
 
         if (args.isEmpty()) return;
         String command = args.get(0);
@@ -189,22 +191,41 @@ public class Main {
                 outStream.println(currentDir.getAbsolutePath());
             }
         } else if (command.equals("jobs")) {
+            // First pass: update statuses dynamically
+            for (Job job : backgroundJobs) {
+                if (job.status.equals("Running") && !job.process.isAlive()) {
+                    job.status = "Done";
+                }
+            }
+
             int size = backgroundJobs.size();
+            List<Job> toRemove = new ArrayList<>();
+
+            // Second pass: output current states
             for (int i = 0; i < size; i++) {
                 Job job = backgroundJobs.get(i);
                 
-                // Determine marker column (+, -, or space)
                 char marker = ' ';
                 if (i == size - 1) {
-                    marker = '+'; // Most recent job
+                    marker = '+';
                 } else if (i == size - 2) {
-                    marker = '-'; // Second most recent job
+                    marker = '-';
                 }
 
-                // Format requires status field padded left-justified to 24 chars
                 String statusPadded = String.format("%-24s", job.status);
-                outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
+                
+                // Add trailing ' &' conditionally depending on whether it's running
+                String displayCmd = job.status.equals("Running") ? job.command + " &" : job.command;
+                outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + displayCmd);
+
+                if (job.status.equals("Done")) {
+                    toRemove.add(job);
+                }
             }
+
+            // Purge reaped jobs from our registry
+            backgroundJobs.removeAll(toRemove);
+
         } else if (command.equals("type")) {
             if (args.size() > 1) {
                 String targetCmd = args.get(1);
@@ -313,7 +334,8 @@ public class Main {
                         long pid = process.pid();
                         System.out.println("[" + nextJobNumber + "] " + pid);
                         
-                        backgroundJobs.add(new Job(nextJobNumber, pid, rawFullCommandString, "Running"));
+                        // Pass reference to the 'process' itself to evaluate .isAlive() later
+                        backgroundJobs.add(new Job(nextJobNumber, pid, cleanCommandString, "Running", process));
                         nextJobNumber++;
                     } else {
                         process.waitFor();
