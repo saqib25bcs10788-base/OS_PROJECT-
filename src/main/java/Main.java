@@ -37,7 +37,14 @@ public class Main {
                     String targetDir = tokens[1];
                     Path path;
                     
-                    if (targetDir.startsWith("/")) {
+                    // Handle the ~ home directory character shortcut
+                    if (targetDir.equals("~")) {
+                        String homeEnv = System.getenv("HOME");
+                        path = Path.of(homeEnv);
+                    } else if (targetDir.startsWith("~/")) {
+                        String homeEnv = System.getenv("HOME");
+                        path = Path.of(homeEnv, targetDir.substring(2));
+                    } else if (targetDir.startsWith("/")) {
                         path = Path.of(targetDir);
                     } else {
                         path = Path.of(System.getProperty("user.dir"), targetDir);
