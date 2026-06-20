@@ -10,8 +10,9 @@ import java.util.List;
 import java.util.Scanner;
 
 public class Main {
-    // Track the shell's active working directory globally
     private static File currentDir = new File(System.getProperty("user.dir"));
+    // Maintain a list of all builtins for easy 'type' checking
+    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "cd", "pwd");
 
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
@@ -67,7 +68,6 @@ public class Main {
                     String filePath = argsList.get(redirectIdx + 1);
                     List<String> cmdArgs = argsList.subList(0, redirectIdx);
 
-                    // Make path relative to shell's current working directory if it's not absolute
                     File file = new File(filePath);
                     if (!file.isAbsolute()) {
                         file = new File(currentDir, filePath);
@@ -156,10 +156,40 @@ public class Main {
         } else if (command.equals("echo")) {
             String result = String.join(" ", args.subList(1, args.size()));
             outStream.println(result);
+        } else if (command.equals("pwd")) {
+            // Simply print the current active absolute/canonical directory path
+            try {
+                outStream.println(currentDir.getCanonicalPath());
+            } catch (IOException e) {
+                outStream.println(currentDir.getAbsolutePath());
+            }
+        } else if (command.equals("type")) {
+            if (args.size() > 1) {
+                String targetCmd = args.get(1);
+                if (BUILTINS.contains(targetCmd)) {
+                    outStream.println(targetCmd + " is a shell builtin");
+                } else {
+                    // Fallback search in PATH variable for system executables
+                    String pathEnv = System.getenv("PATH");
+                    boolean found = false;
+                    if (pathEnv != null) {
+                        String[] paths = pathEnv.split(File.pathSeparator);
+                        for (String p : paths) {
+                            File file = new File(p, targetCmd);
+                            if (file.exists() && file.canExecute()) {
+                                outStream.println(targetCmd + " is " + file.getAbsolutePath());
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!found) {
+                        outStream.println(targetCmd + ": not found");
+                    }
+                }
+            }
         } else if (command.equals("cd")) {
             String path = args.size() > 1 ? args.get(1) : "~";
-            
-            // Handle home directory expansion (~ or empty cd)
             if (path.equals("~")) {
                 path = System.getenv("HOME");
             }
@@ -170,7 +200,6 @@ public class Main {
             }
 
             try {
-                // Canonical path cleans up relative pieces like '.' and '..'
                 targetDir = targetDir.getCanonicalFile();
                 if (targetDir.exists() && targetDir.isDirectory()) {
                     currentDir = targetDir;
@@ -221,7 +250,6 @@ public class Main {
         } else {
             try {
                 ProcessBuilder pb = new ProcessBuilder(args);
-                // CRITICAL: Set the active working directory for the spawned external commands!
                 pb.directory(currentDir);
                 Process process = pb.start();
                 
