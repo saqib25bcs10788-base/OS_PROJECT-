@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Scanner;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 public class Main {
     private static final Set<String> BUILTINS = Set.of("echo", "exit", "type", "pwd", "cd", "jobs");
@@ -71,7 +72,6 @@ public class Main {
 
             for (int i = 0; i < tokens.size(); i++) {
                 String token = tokens.get(i);
-                // FIX: Added explicit support for 1>> notation alongside >>
                 if (token.equals(">") || token.equals("1>")) {
                     redirectIndex = i;
                     isAppend = false;
@@ -147,7 +147,17 @@ public class Main {
                     Iterator<Job> it = jobTable.iterator();
                     while (it.hasNext()) {
                         Job job = it.next();
-                        if (!job.process.isAlive()) {
+                        // FIX: Force OS refresh check before deciding live/dead status
+                        boolean isAlive = job.process.isAlive();
+                        if (isAlive) {
+                            try {
+                                isAlive = !job.process.waitFor(0, TimeUnit.MILLISECONDS);
+                            } catch (InterruptedException e) {
+                                isAlive = job.process.isAlive();
+                            }
+                        }
+
+                        if (!isAlive) {
                             String mStr = (job.marker == ' ') ? " " : String.valueOf(job.marker);
                             System.out.printf("[%d]%s  Done                    %s%n", job.id, mStr, job.commandString);
                             it.remove(); 
@@ -266,7 +276,16 @@ public class Main {
         boolean changed = false;
         while (it.hasNext()) {
             Job job = it.next();
-            if (!job.process.isAlive()) {
+            boolean isAlive = job.process.isAlive();
+            if (isAlive) {
+                try {
+                    isAlive = !job.process.waitFor(0, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    isAlive = job.process.isAlive();
+                }
+            }
+
+            if (!isAlive) {
                 String mStr = (job.marker == ' ') ? " " : String.valueOf(job.marker);
                 System.out.printf("[%d]%s  Done                    %s%n", job.id, mStr, job.commandString);
                 it.remove();
