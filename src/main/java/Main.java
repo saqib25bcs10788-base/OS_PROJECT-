@@ -1,6 +1,9 @@
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Scanner;
 import java.util.Set;
 
@@ -14,20 +17,23 @@ public class Main {
             System.out.print("$ ");
             String input = scanner.nextLine().trim();
 
-            if (input.equals("exit") || input.equals("exit 0")) {
+            if (input.isEmpty()) {
+                continue;
+            }
+
+            String[] tokens = input.split(" +");
+            String command = tokens[0];
+
+            if (command.equals("exit")) {
                 break;
-            } 
-            else if (input.startsWith("echo ")) {
-                System.out.println(input.substring(5));
-            } 
-            else if (input.startsWith("type ")) {
-                String commandToCheck = input.substring(5).trim();
-                
-                // 1. Check if it's a shell builtin
+            } else if (command.equals("echo")) {
+                String message = input.length() > 5 ? input.substring(5) : "";
+                System.out.println(message);
+            } else if (command.equals("type")) {
+                String commandToCheck = input.substring(4).trim();
                 if (BUILTINS.contains(commandToCheck)) {
                     System.out.println(commandToCheck + " is a shell builtin");
                 } else {
-                    // 2. Search for the command in the PATH directories
                     String fullPath = getPathToExecutable(commandToCheck);
                     if (fullPath != null) {
                         System.out.println(commandToCheck + " is " + fullPath);
@@ -35,9 +41,13 @@ public class Main {
                         System.out.println(commandToCheck + ": not found");
                     }
                 }
-            } 
-            else {
-                System.out.println(input + ": command not found");
+            } else {
+                String executablePath = getPathToExecutable(command);
+                if (executablePath != null) {
+                    runExternalCommand(executablePath, tokens);
+                } else {
+                    System.out.println(input + ": command not found");
+                }
             }
         }
     }
