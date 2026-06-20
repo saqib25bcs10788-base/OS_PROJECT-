@@ -267,22 +267,39 @@ public class Main {
                 }
             }
         } else if (command.equals("jobs")) {
-            // Step 1: Check and clear completed processes right before listing
-            checkAndReapBackgroundJobs(outStream);
+            // Synchronize running statuses first
+            for (Job job : backgroundJobs) {
+                if (job.status.equals("Running") && !job.process.isAlive()) {
+                    job.status = "Done";
+                }
+            }
 
-            // Step 2: Print out whatever background processes remain active
             int size = backgroundJobs.size();
+            List<Job> toRemove = new ArrayList<>();
+
+            // Print everything sequentially in order of index positioning
             for (int i = 0; i < size; i++) {
                 Job job = backgroundJobs.get(i);
+                
                 char marker = ' ';
                 if (i == size - 1) {
                     marker = '+';
                 } else if (i == size - 2) {
                     marker = '-';
                 }
-                String statusPadded = String.format("%-24s", job.status + " ");
-                outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command + " &");
+
+                if (job.status.equals("Done")) {
+                    String statusPadded = String.format("%-24s", job.status);
+                    outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
+                    toRemove.add(job);
+                } else {
+                    String statusPadded = String.format("%-24s", job.status + " ");
+                    outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command + " &");
+                }
             }
+
+            // Remove reaped processes from table
+            backgroundJobs.removeAll(toRemove);
         } else {
             // Resolve external system executables
             String pathEnv = System.getenv("PATH");
@@ -311,7 +328,6 @@ public class Main {
                 ProcessBuilder pb = new ProcessBuilder(execArgs);
                 pb.directory(currentDir);
 
-                // Direct output flows appropriately if we aren't writing into redirected files
                 if (!isRedirected) {
                     pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     pb.redirectError(ProcessBuilder.Redirect.INHERIT);
@@ -324,7 +340,6 @@ public class Main {
                     Job newJob = new Job(nextJobNumber++, pid, cleanCommandString, "Running", process);
                     backgroundJobs.add(newJob);
 
-                    // Print context output matching shell specifications immediately on job spawn
                     outStream.println("[" + newJob.id + "] " + newJob.pid);
                 } else {
                     process.waitFor();
