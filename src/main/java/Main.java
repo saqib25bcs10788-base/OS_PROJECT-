@@ -69,9 +69,9 @@ public class Main {
             boolean isAppend = false;
             int redirectIndex = -1;
 
-            // FIX: Recognize both truncate and append redirection operators
             for (int i = 0; i < tokens.size(); i++) {
                 String token = tokens.get(i);
+                // FIX: Added explicit support for 1>> notation alongside >>
                 if (token.equals(">") || token.equals("1>")) {
                     redirectIndex = i;
                     isAppend = false;
@@ -79,7 +79,7 @@ public class Main {
                         stdoutFile = tokens.get(i + 1);
                     }
                     break;
-                } else if (token.equals(">>")) {
+                } else if (token.equals(">>") || token.equals("1>>")) {
                     redirectIndex = i;
                     isAppend = true;
                     if (i + 1 < tokens.size()) {
@@ -121,7 +121,6 @@ public class Main {
                 if (stdoutFile != null) {
                     File file = new File(stdoutFile);
                     if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                    // Pass true to FileOutputStream constructor to enable append mode
                     fileOut = new PrintStream(new FileOutputStream(file, isAppend));
                     System.setOut(fileOut);
                 }
@@ -209,7 +208,6 @@ public class Main {
                         if (stdoutFile != null) {
                             File file = new File(stdoutFile);
                             if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                            // FIX: Use ProcessBuilder's appendTo or redirectOutput depending on isAppend flag
                             if (isAppend) {
                                 pb.redirectOutput(ProcessBuilder.Redirect.appendTo(file));
                             } else {
