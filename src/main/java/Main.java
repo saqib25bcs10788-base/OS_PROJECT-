@@ -1,5 +1,4 @@
 import java.io.File;
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -21,16 +20,21 @@ public class Main {
                 continue;
             }
 
-            String[] tokens = input.split(" +");
+            // Split the input line by spaces to separate the command from arguments
+            String[] tokens = input.split("\\s+");
             String command = tokens[0];
 
+            // Handle exit builtin
             if (command.equals("exit")) {
                 break;
-            } else if (command.equals("echo")) {
-                String message = input.length() > 5 ? input.substring(5) : "";
-                System.out.println(message);
-            } else if (command.equals("type")) {
-                String commandToCheck = input.substring(4).trim();
+            } 
+            // Handle echo builtin
+            else if (command.equals("echo")) {
+                System.out.println(input.substring(5));
+            } 
+            // Handle type builtin
+            else if (command.equals("type")) {
+                String commandToCheck = tokens[1];
                 if (BUILTINS.contains(commandToCheck)) {
                     System.out.println(commandToCheck + " is a shell builtin");
                 } else {
@@ -41,10 +45,23 @@ public class Main {
                         System.out.println(commandToCheck + ": not found");
                     }
                 }
-            } else {
-                String executablePath = getPathToExecutable(command);
-                if (executablePath != null) {
-                    runExternalCommand(executablePath, tokens);
+            } 
+            // Handle external commands or invalid commands
+            else {
+                String fullPath = getPathToExecutable(command);
+                if (fullPath != null) {
+                    // Reconstruct the command arguments to pass to the external program
+                    List<String> commandList = new ArrayList<>();
+                    commandList.add(command); // Use the simple command name so Arg #0 matches perfectly
+                    for (int i = 1; i < tokens.length; i++) {
+                        commandList.add(tokens[i]);
+                    }
+
+                    // Start the process and inherit I/O so its output goes directly to your console
+                    ProcessBuilder pb = new ProcessBuilder(commandList);
+                    pb.inheritIO();
+                    Process process = pb.start();
+                    process.waitFor(); 
                 } else {
                     System.out.println(input + ": command not found");
                 }
@@ -52,63 +69,19 @@ public class Main {
         }
     }
 
-    /**
-     * Searches the system PATH for the given command.
-     * Returns the full absolute path if found and executable, otherwise null.
-     */
     private static String getPathToExecutable(String command) {
         String pathEnv = System.getenv("PATH");
         if (pathEnv == null || pathEnv.isEmpty()) {
             return null;
         }
 
-        // Use File.pathSeparator to safely handle ':' on Linux/macOS and ';' on Windows
         String[] directories = pathEnv.split(File.pathSeparator);
-
         for (String directory : directories) {
             Path filePath = Path.of(directory, command);
-            
-            // Check if the file exists and is an executable program
             if (Files.exists(filePath) && Files.isExecutable(filePath)) {
                 return filePath.toAbsolutePath().toString();
             }
         }
-
         return null;
-    }
-
-    private static void runExternalCommand(String executablePath, String[] tokens) throws IOException, InterruptedException {
-        List<String> commandWithArgs = new ArrayList<>();
-        commandWithArgs.add(executablePath);
-        for (int i = 1; i < tokens.length; i++) {
-            commandWithArgs.add(tokens[i]);
-        }
-
-        ProcessBuilder processBuilder = new ProcessBuilder(commandWithArgs);
-        processBuilder.inheritIO();
-        Process process = processBuilder.start();
-        process.waitFor();
-    }
-
-    private static String[] getExecutableExtensions(String command) {
-        String fileName = Path.of(command).getFileName().toString();
-        if (fileName.contains(".") || !isWindows()) {
-            return new String[]{""};
-        }
-
-        String pathext = System.getenv("PATHEXT");
-        if (pathext == null || pathext.isEmpty()) {
-            return new String[]{".exe", ".bat", ".cmd", ""};
-        }
-
-        String[] extensions = pathext.split(";");
-        String[] result = new String[extensions.length + 1];
-        System.arraycopy(extensions, 0, result, 0, extensions.length);
-        result[result.length - 1] = "";
-        return result;
-    }
-
-    private static boolean isWindows() {
-        return System.getProperty("os.name").toLowerCase().contains("win");
     }
 }
