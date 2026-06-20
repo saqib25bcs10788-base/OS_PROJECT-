@@ -35,6 +35,9 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
 
         while (true) {
+            // Automatic Reaping: Check for completed processes before showing the next prompt
+            checkAndReapBackgroundJobs(System.out);
+
             System.out.print("$ ");
             if (!scanner.hasNextLine()) {
                 break;
@@ -163,6 +166,39 @@ public class Main {
         return result;
     }
 
+    private static void checkAndReapBackgroundJobs(PrintStream outStream) {
+        // Step 1: Detect newly finished processes
+        for (Job job : backgroundJobs) {
+            if (job.status.equals("Running") && !job.process.isAlive()) {
+                job.status = "Done";
+            }
+        }
+
+        int size = backgroundJobs.size();
+        List<Job> toRemove = new ArrayList<>();
+
+        // Step 2: Loop and print 'Done' jobs with correct markers
+        for (int i = 0; i < size; i++) {
+            Job job = backgroundJobs.get(i);
+
+            if (job.status.equals("Done")) {
+                char marker = ' ';
+                if (i == size - 1) {
+                    marker = '+';
+                } else if (i == size - 2) {
+                    marker = '-';
+                }
+
+                String statusPadded = String.format("%-24s", job.status);
+                outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
+                toRemove.add(job);
+            }
+        }
+
+        // Step 3: Remove reaped processes from table
+        backgroundJobs.removeAll(toRemove);
+    }
+
     private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream, boolean isRedirected) {
         if (args.isEmpty()) return;
 
@@ -182,167 +218,120 @@ public class Main {
         if (command.equals("exit")) {
             System.exit(0);
         } else if (command.equals("echo")) {
-            String result = String.join(" ", args.subList(1, args.size()));
-            outStream.println(result);
+            List<String> echoArgs = args.subList(1, args.size());
+            outStream.println(String.join(" ", echoArgs));
         } else if (command.equals("pwd")) {
-            try {
-                outStream.println(currentDir.getCanonicalPath());
-            } catch (IOException e) {
-                outStream.println(currentDir.getAbsolutePath());
+            outStream.println(currentDir.getAbsolutePath());
+        } else if (command.equals("cd")) {
+            String path = args.size() > 1 ? args.get(1) : System.getProperty("user.home");
+            if (path.equals("~")) {
+                path = System.getProperty("user.home");
             }
-        } else if (command.equals("jobs")) {
-            // First pass: update statuses dynamically
-            for (Job job : backgroundJobs) {
-                if (job.status.equals("Running") && !job.process.isAlive()) {
-                    job.status = "Done";
+            File targetDir = new File(path);
+            if (!targetDir.isAbsolute()) {
+                targetDir = new File(currentDir, path);
+            }
+            if (targetDir.exists() && targetDir.isDirectory()) {
+                try {
+                    currentDir = targetDir.getCanonicalFile();
+                } catch (IOException e) {
+                    currentDir = targetDir.getAbsoluteFile();
+                }
+            } else {
+                errStream.println("cd: " + path + ": No such file or directory");
+            }
+        } else if (command.equals("type")) {
+            if (args.size() < 2) {
+                errStream.println("type: missing operand");
+                return;
+            }
+            String target = args.get(1);
+            if (BUILTINS.contains(target)) {
+                outStream.println(target + " is a shell builtin");
+            } else {
+                String pathEnv = System.getenv("PATH");
+                boolean found = false;
+                if (pathEnv != null) {
+                    String[] paths = pathEnv.split(File.pathSeparator);
+                    for (String p : paths) {
+                        File exec = new File(p, target);
+                        if (exec.exists() && exec.canExecute()) {
+                            outStream.println(target + " is " + exec.getAbsolutePath());
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (!found) {
+                    errStream.println(target + ": not found");
                 }
             }
+        } else if (command.equals("jobs")) {
+            // Step 1: Check and clear completed processes right before listing
+            checkAndReapBackgroundJobs(outStream);
 
+            // Step 2: Print out whatever background processes remain active
             int size = backgroundJobs.size();
-            List<Job> toRemove = new ArrayList<>();
-
-            // Second pass: output current states
             for (int i = 0; i < size; i++) {
                 Job job = backgroundJobs.get(i);
-                
                 char marker = ' ';
                 if (i == size - 1) {
                     marker = '+';
                 } else if (i == size - 2) {
                     marker = '-';
                 }
-
-                String statusPadded = String.format("%-24s", job.status);
-                
-                // Add trailing ' &' conditionally depending on whether it's running
-                String displayCmd = job.status.equals("Running") ? job.command + " &" : job.command;
-                outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + displayCmd);
-
-                if (job.status.equals("Done")) {
-                    toRemove.add(job);
-                }
-            }
-
-            // Purge reaped jobs from our registry
-            backgroundJobs.removeAll(toRemove);
-
-        } else if (command.equals("type")) {
-            if (args.size() > 1) {
-                String targetCmd = args.get(1);
-                if (BUILTINS.contains(targetCmd)) {
-                    outStream.println(targetCmd + " is a shell builtin");
-                } else {
-                    String pathEnv = System.getenv("PATH");
-                    boolean found = false;
-                    if (pathEnv != null) {
-                        String[] paths = pathEnv.split(File.pathSeparator);
-                        for (String p : paths) {
-                            File file = new File(p, targetCmd);
-                            if (file.exists() && file.canExecute()) {
-                                outStream.println(targetCmd + " is " + file.getAbsolutePath());
-                                found = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (!found) {
-                        outStream.println(targetCmd + ": not found");
-                    }
-                }
-            }
-        } else if (command.equals("cd")) {
-            String path = args.size() > 1 ? args.get(1) : "~";
-            if (path.equals("~")) {
-                path = System.getenv("HOME");
-            }
-
-            File targetDir = new File(path);
-            if (!targetDir.isAbsolute()) {
-                targetDir = new File(currentDir, path);
-            }
-
-            try {
-                targetDir = targetDir.getCanonicalFile();
-                if (targetDir.exists() && targetDir.isDirectory()) {
-                    currentDir = targetDir;
-                } else {
-                    errStream.println("cd: " + args.get(1) + ": No such file or directory");
-                }
-            } catch (IOException e) {
-                errStream.println("cd: " + args.get(1) + ": No such file or directory");
-            }
-        } else if (command.equals("cat") && !isBackground && isRedirected) {
-            for (int i = 1; i < args.size(); i++) {
-                File targetFile = new File(args.get(i));
-                if (!targetFile.isAbsolute()) {
-                    targetFile = new File(currentDir, args.get(i));
-                }
-                try {
-                    String content = Files.readString(targetFile.toPath());
-                    outStream.print(content);
-                } catch (IOException e) {
-                    errStream.println("cat: " + args.get(i) + ": No such file or directory");
-                }
-            }
-        } else if (command.equals("ls") && !isBackground && isRedirected) {
-            String path = ".";
-            for (int i = 1; i < args.size(); i++) {
-                if (!args.get(i).startsWith("-")) {
-                    path = args.get(i);
-                    break;
-                }
-            }
-            File dir = new File(path);
-            if (!dir.isAbsolute()) {
-                dir = new File(currentDir, path);
-            }
-            if (dir.exists() && dir.isDirectory()) {
-                String[] files = dir.list();
-                if (files != null) {
-                    Arrays.sort(files);
-                    for (String file : files) {
-                        outStream.println(file);
-                    }
-                }
-            } else {
-                errStream.println("ls: " + path + ": No such file or directory");
+                String statusPadded = String.format("%-24s", job.status + " ");
+                outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command + " &");
             }
         } else {
-            // System Executables Handler
-            try {
-                ProcessBuilder pb = new ProcessBuilder(args);
-                pb.directory(currentDir);
-                
-                if (isRedirected) {
-                    Process process = pb.start();
-                    try (Scanner procOut = new Scanner(process.getInputStream())) {
-                        while (procOut.hasNextLine()) {
-                            outStream.println(procOut.nextLine());
-                        }
-                    }
-                    try (Scanner procErr = new Scanner(process.getErrorStream())) {
-                        while (procErr.hasNextLine()) {
-                            errStream.println(procErr.nextLine());
-                        }
-                    }
-                    process.waitFor();
-                } else {
-                    pb.inheritIO();
-                    Process process = pb.start();
-                    
-                    if (isBackground) {
-                        long pid = process.pid();
-                        System.out.println("[" + nextJobNumber + "] " + pid);
-                        
-                        // Pass reference to the 'process' itself to evaluate .isAlive() later
-                        backgroundJobs.add(new Job(nextJobNumber, pid, cleanCommandString, "Running", process));
-                        nextJobNumber++;
-                    } else {
-                        process.waitFor();
+            // Resolve external system executables
+            String pathEnv = System.getenv("PATH");
+            String fullPath = null;
+            if (pathEnv != null) {
+                String[] paths = pathEnv.split(File.pathSeparator);
+                for (String p : paths) {
+                    File exec = new File(p, command);
+                    if (exec.exists() && exec.canExecute()) {
+                        fullPath = exec.getAbsolutePath();
+                        break;
                     }
                 }
-            } catch (IOException | InterruptedException e) {
-                outStream.println(command + ": command not found");
+            }
+
+            if (fullPath == null) {
+                errStream.println(command + ": command not found");
+                return;
+            }
+
+            try {
+                List<String> execArgs = new ArrayList<>();
+                execArgs.add(fullPath);
+                execArgs.addAll(args.subList(1, args.size()));
+
+                ProcessBuilder pb = new ProcessBuilder(execArgs);
+                pb.directory(currentDir);
+
+                // Direct output flows appropriately if we aren't writing into redirected files
+                if (!isRedirected) {
+                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                }
+
+                Process process = pb.start();
+
+                if (isBackground) {
+                    long pid = process.pid();
+                    Job newJob = new Job(nextJobNumber++, pid, cleanCommandString, "Running", process);
+                    backgroundJobs.add(newJob);
+
+                    // Print context output matching shell specifications immediately on job spawn
+                    outStream.println("[" + newJob.id + "] " + newJob.pid);
+                } else {
+                    process.waitFor();
+                }
+
+            } catch (Exception e) {
+                errStream.println("Error executing command: " + e.getMessage());
             }
         }
     }
