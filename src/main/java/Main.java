@@ -215,18 +215,37 @@ public class Main {
                     
                     Process process = pb.start();
 
+                    List<Thread> pumpThreads = new ArrayList<>();
+
+                    // Dynamic stream pumping loops to handle continuous stream sources like `tail -f`
                     if (pipelineIn != null) {
-                        try (OutputStream os = process.getOutputStream()) {
-                            pipelineIn.transferTo(os);
-                            os.flush();
-                        }
+                        Thread pumpInput = new Thread(() -> {
+                            try (OutputStream os = process.getOutputStream()) {
+                                byte[] buffer = new byte[1024];
+                                int read;
+                                while ((read = pipelineIn.read(buffer)) != -1) {
+                                    os.write(buffer, 0, read);
+                                    os.flush();
+                                }
+                            } catch (Exception ignored) {}
+                        });
+                        pumpInput.start();
+                        pumpThreads.add(pumpInput);
                     }
                     
                     if (pipelineOut != null) {
-                        try (InputStream is = process.getInputStream()) {
-                            is.transferTo(pipelineOut);
-                            pipelineOut.flush();
-                        }
+                        Thread pumpOutput = new Thread(() -> {
+                            try (InputStream is = process.getInputStream(); OutputStream os = pipelineOut) {
+                                byte[] buffer = new byte[1024];
+                                int read;
+                                while ((read = is.read(buffer)) != -1) {
+                                    os.write(buffer, 0, read);
+                                    os.flush();
+                                }
+                            } catch (Exception ignored) {}
+                        });
+                        pumpOutput.start();
+                        pumpThreads.add(pumpOutput);
                     }
                     
                     if (isBackground) {
@@ -244,13 +263,16 @@ public class Main {
                         jobTable.add(new Job(jobId, pid, process, reconstructedCmd));
                         updateJobMarkers();
                     } else {
-                        process.waitFor(); 
+                        process.waitFor();
+                        for (Thread t : pumpThreads) {
+                            t.join(200); 
+                        }
                     }
                 } else {
                     System.err.println(command + ": command not found");
                 }
             }
-        } finally {
+        } finally { // Fixed 'nullify' error back to valid 'finally' layout
             if (fileOut != null) fileOut.close();
             if (fileErr != null) fileErr.close();
             System.setOut(originalOut);
