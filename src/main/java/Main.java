@@ -1,371 +1,343 @@
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Scanner;
+import java.util.Set;
 
 public class Main {
-    private static File currentDir = new File(System.getProperty("user.dir"));
-    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "cd", "pwd", "jobs");
-    private static int nextJobNumber = 1;
+    private static final Set<String> BUILTINS = Set.of("echo", "exit", "type", "pwd", "cd", "jobs");
 
+    // Track background jobs
     private static class Job {
         int id;
         long pid;
-        String command; 
-        String status;
-        Process process; 
+        Process process;
+        String commandString;
+        char marker; // '+' or '-' or ' '
 
-        Job(int id, long pid, String command, String status, Process process) {
+        Job(int id, long pid, Process process, String commandString) {
             this.id = id;
             this.pid = pid;
-            this.command = command;
-            this.status = status;
             this.process = process;
+            this.commandString = commandString;
+            this.marker = ' ';
         }
     }
-    private static final List<Job> backgroundJobs = new ArrayList<>();
 
-    public static void main(String[] args) {
+    private static final List<Job> jobTable = new ArrayList<>();
+    private static int nextJobId = 1;
+
+    public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
+        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
 
         while (true) {
-            checkAndReapBackgroundJobs(System.out);
+            // Stage requirement: Reap completed background jobs right before rendering the prompt
+            reapBackgroundJobs();
 
             System.out.print("$ ");
             if (!scanner.hasNextLine()) {
                 break;
             }
-
             String input = scanner.nextLine().trim();
+
             if (input.isEmpty()) {
                 continue;
             }
 
-            List<String> argsList = parseArguments(input);
-            if (argsList.isEmpty()) {
+            List<String> tokens = parseCommandLine(input);
+            if (tokens.isEmpty()) {
                 continue;
             }
 
-            int redirectIdx = -1;
-            boolean appendMode = false;
-            boolean isStderr = false;
+            // Detect if this should run in the background
+            boolean isBackground = false;
+            if (tokens.get(tokens.size() - 1).equals("&")) {
+                isBackground = true;
+                tokens.remove(tokens.size() - 1);
+            }
 
-            for (int i = 0; i < argsList.size(); i++) {
-                String token = argsList.get(i);
-                if (token.equals(">>") || token.equals("1>>")) {
-                    redirectIdx = i;
-                    appendMode = true;
-                    isStderr = false;
-                    break;
-                } else if (token.equals(">") || token.equals("1>")) {
-                    redirectIdx = i;
-                    appendMode = false;
-                    isStderr = false;
+            if (tokens.isEmpty()) {
+                continue;
+            }
+
+            String stdoutFile = null;
+            String stderrFile = null;
+            int redirectIndex = -1;
+
+            for (int i = 0; i < tokens.size(); i++) {
+                String token = tokens.get(i);
+                if (token.equals(">") || token.equals("1>")) {
+                    redirectIndex = i;
+                    if (i + 1 < tokens.size()) {
+                        stdoutFile = tokens.get(i + 1);
+                    }
                     break;
                 } else if (token.equals("2>")) {
-                    redirectIdx = i;
-                    appendMode = false;
-                    isStderr = true;
-                    break;
-                } else if (token.equals("2>>")) {
-                    redirectIdx = i;
-                    appendMode = true;
-                    isStderr = true;
+                    redirectIndex = i;
+                    if (i + 1 < tokens.size()) {
+                        stderrFile = tokens.get(i + 1);
+                    }
                     break;
                 }
             }
 
-            if (redirectIdx != -1) {
-                if (redirectIdx + 1 < argsList.size()) {
-                    String filePath = argsList.get(redirectIdx + 1);
-                    List<String> cmdArgs = argsList.subList(0, redirectIdx);
+            List<String> commandTokens = tokens;
+            if (redirectIndex != -1) {
+                commandTokens = new ArrayList<>(tokens.subList(0, redirectIndex));
+            }
 
-                    File file = new File(filePath);
-                    if (!file.isAbsolute()) {
-                        file = new File(currentDir, filePath);
-                    }
-
-                    if (file.getParentFile() != null) {
-                        file.getParentFile().mkdirs();
-                    }
-
-                    try (FileOutputStream fos = new FileOutputStream(file, appendMode);
-                         PrintStream fileOut = new PrintStream(fos)) {
-                        
-                        if (isStderr) {
-                            executeCommand(cmdArgs, System.out, fileOut, true);
-                        } else {
-                            executeCommand(cmdArgs, fileOut, System.err, true);
-                        }
-                    } catch (IOException e) {
-                        System.err.println("Error writing to file: " + e.getMessage());
-                    }
-                }
+            if (commandTokens.isEmpty()) {
                 continue;
             }
 
-            executeCommand(argsList, System.out, System.err, false);
+            String command = commandTokens.get(0);
+
+            PrintStream fileOut = null;
+            PrintStream fileErr = null;
+
+            if (BUILTINS.contains(command)) {
+                if (stdoutFile != null) {
+                    File file = new File(stdoutFile);
+                    if (file.getParentFile() != null) file.getParentFile().mkdirs();
+                    fileOut = new PrintStream(file);
+                    System.setOut(fileOut);
+                }
+                if (stderrFile != null) {
+                    File file = new File(stderrFile);
+                    if (file.getParentFile() != null) file.getParentFile().mkdirs();
+                    fileErr = new PrintStream(file);
+                    System.setErr(fileErr);
+                }
+            }
+
+            try {
+                if (command.equals("exit")) {
+                    break;
+                } 
+                else if (command.equals("echo")) {
+                    List<String> echoArgs = commandTokens.subList(1, commandTokens.size());
+                    System.out.println(String.join(" ", echoArgs));
+                } 
+                else if (command.equals("pwd")) {
+                    System.out.println(System.getProperty("user.dir"));
+                }
+                else if (command.equals("jobs")) {
+                    // Stage requirement: Reaping logic occurs when jobs builtin is invoked too
+                    reapBackgroundJobs();
+                    for (Job job : jobTable) {
+                        String statusStr = String.format("[%d]%c  Running                 %s &", 
+                                job.id, job.marker, job.commandString);
+                        System.out.println(statusStr);
+                    }
+                }
+                else if (command.equals("cd")) {
+                    if (commandTokens.size() > 1) {
+                        String targetDir = commandTokens.get(1);
+                        Path path;
+                        
+                        if (targetDir.equals("~")) {
+                            String homeEnv = System.getenv("HOME");
+                            path = Path.of(homeEnv);
+                        } else if (targetDir.startsWith("~/")) {
+                            String homeEnv = System.getenv("HOME");
+                            path = Path.of(homeEnv, targetDir.substring(2));
+                        } else if (targetDir.startsWith("/")) {
+                            path = Path.of(targetDir);
+                        } else {
+                            path = Path.of(System.getProperty("user.dir"), targetDir);
+                        }
+                        
+                        path = path.normalize();
+                        
+                        if (Files.exists(path) && Files.isDirectory(path)) {
+                            System.setProperty("user.dir", path.toAbsolutePath().toString());
+                        } else {
+                            System.err.println("cd: " + targetDir + ": No such file or directory");
+                        }
+                    }
+                }
+                else if (command.equals("type")) {
+                    if (commandTokens.size() > 1) {
+                        String commandToCheck = commandTokens.get(1);
+                        if (BUILTINS.contains(commandToCheck)) {
+                            System.out.println(commandToCheck + " is a shell builtin");
+                        } else {
+                            String fullPath = getPathToExecutable(commandToCheck);
+                            if (fullPath != null) {
+                                System.out.println(commandToCheck + " is " + fullPath);
+                            } else {
+                                System.out.println(commandToCheck + ": not found");
+                            }
+                        }
+                    }
+                } 
+                else {
+                    String fullPath = getPathToExecutable(command);
+                    if (fullPath != null) {
+                        ProcessBuilder pb = new ProcessBuilder(commandTokens);
+                        pb.directory(new File(System.getProperty("user.dir")));
+                        
+                        if (stdoutFile != null) {
+                            File file = new File(stdoutFile);
+                            if (file.getParentFile() != null) file.getParentFile().mkdirs();
+                            pb.redirectOutput(file);
+                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        } else if (stderrFile != null) {
+                            File file = new File(stderrFile);
+                            if (file.getParentFile() != null) file.getParentFile().mkdirs();
+                            pb.redirectError(file);
+                            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                        } else {
+                            if (!isBackground) {
+                                pb.inheritIO();
+                            }
+                        }
+                        
+                        Process process = pb.start();
+                        
+                        if (isBackground) {
+                            long pid = process.pid();
+                            String reconstructedCmd = String.join(" ", commandTokens);
+                            System.out.println("[" + nextJobId + "] " + pid);
+                            jobTable.add(new Job(nextJobId++, pid, process, reconstructedCmd));
+                            updateJobMarkers();
+                        } else {
+                            process.waitFor(); 
+                        }
+                    } else {
+                        System.err.println(command + ": command not found");
+                    }
+                }
+            } finally {
+                if (System.out != originalOut) {
+                    System.out.close();
+                    System.setOut(originalOut);
+                }
+                if (System.err != originalErr) {
+                    System.out.close();
+                    System.setErr(originalErr);
+                }
+            }
         }
-        scanner.close();
     }
 
-    private static List<String> parseArguments(String input) {
-        List<String> result = new ArrayList<>();
+    private static void reapBackgroundJobs() {
+        List<Job> finishedJobs = new ArrayList<>();
+        for (Job job : jobTable) {
+            if (!job.process.isAlive()) {
+                finishedJobs.add(job);
+            }
+        }
+
+        for (Job job : finishedJobs) {
+            System.out.printf("[%d]%c  Done                    %s%n", job.id, job.marker, job.commandString);
+            jobTable.remove(job);
+        }
+
+        if (!finishedJobs.isEmpty()) {
+            updateJobMarkers();
+        }
+    }
+
+    private static void updateJobMarkers() {
+        for (Job job : jobTable) {
+            job.marker = ' ';
+        }
+        int size = jobTable.size();
+        if (size > 0) {
+            jobTable.get(size - 1).marker = '+';
+        }
+        if (size > 1) {
+            jobTable.get(size - 2).marker = '-';
+        }
+    }
+
+    private static List<String> parseCommandLine(String input) {
+        List<String> tokens = new ArrayList<>();
         StringBuilder currentToken = new StringBuilder();
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
+        boolean isEscaped = false; 
+        boolean hasContent = false; 
 
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
 
-            if (inSingleQuotes) {
+            if (isEscaped) {
+                currentToken.append(c);
+                hasContent = true;
+                isEscaped = false;
+            } else if (inSingleQuotes) {
                 if (c == '\'') {
                     inSingleQuotes = false;
+                    hasContent = true; 
                 } else {
                     currentToken.append(c);
                 }
             } else if (inDoubleQuotes) {
-                if (c == '"') {
+                if (c == '\\') {
+                    if (i + 1 < input.length()) {
+                        char nextChar = input.charAt(i + 1);
+                        if (nextChar == '"' || nextChar == '\\' || nextChar == '$' || nextChar == '`') {
+                            currentToken.append(nextChar);
+                            i++; 
+                        } else {
+                            currentToken.append(c); 
+                        }
+                    } else {
+                        currentToken.append(c);
+                    }
+                    hasContent = true;
+                } else if (c == '"') {
                     inDoubleQuotes = false;
-                } else if (c == '\\' && i + 1 < input.length() && 
-                          (input.charAt(i + 1) == '"' || input.charAt(i + 1) == '\\')) {
-                    currentToken.append(input.charAt(i + 1));
-                    i++;
+                    hasContent = true; 
                 } else {
                     currentToken.append(c);
                 }
             } else {
-                if (c == '\'') {
+                if (c == '\\') {
+                    isEscaped = true;
+                } else if (c == '\'') {
                     inSingleQuotes = true;
                 } else if (c == '"') {
                     inDoubleQuotes = true;
-                } else if (c == ' ') {
-                    if (currentToken.length() > 0) {
-                        result.add(currentToken.toString());
+                } else if (Character.isWhitespace(c)) {
+                    if (currentToken.length() > 0 || hasContent) {
+                        tokens.add(currentToken.toString());
                         currentToken.setLength(0);
+                        hasContent = false;
                     }
-                } else if (c == '\\' && i + 1 < input.length()) {
-                    currentToken.append(input.charAt(i + 1));
-                    i++;
                 } else {
                     currentToken.append(c);
                 }
             }
         }
-        if (currentToken.length() > 0) {
-            result.add(currentToken.toString());
+
+        if (currentToken.length() > 0 || hasContent) {
+            tokens.add(currentToken.toString());
         }
-        return result;
+
+        return tokens;
     }
 
-    private static void checkAndReapBackgroundJobs(PrintStream outStream) {
-        for (Job job : backgroundJobs) {
-            if (job.status.equals("Running") && !job.process.isAlive()) {
-                job.status = "Done";
-            }
+    private static String getPathToExecutable(String command) {
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv == null || pathEnv.isEmpty()) {
+            return null;
         }
 
-        int size = backgroundJobs.size();
-        List<Job> toRemove = new ArrayList<>();
-
-        for (int i = 0; i < size; i++) {
-            Job job = backgroundJobs.get(i);
-
-            if (job.status.equals("Done")) {
-                char marker = ' ';
-                if (i == size - 1) {
-                    marker = '+';
-                } else if (i == size - 2) {
-                    marker = '-';
-                }
-
-                String statusPadded = String.format("%-24s", job.status);
-                outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
-                toRemove.add(job);
+        String[] directories = pathEnv.split(File.pathSeparator);
+        for (String directory : directories) {
+            Path filePath = Path.of(directory, command);
+            if (Files.exists(filePath) && Files.isExecutable(filePath)) {
+                return filePath.toAbsolutePath().toString();
             }
         }
-
-        backgroundJobs.removeAll(toRemove);
-    }
-
-    private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream, boolean isRedirected) {
-        if (args.isEmpty()) return;
-
-        boolean isBackground = false;
-        if (args.get(args.size() - 1).equals("&")) {
-            isBackground = true;
-            args.remove(args.size() - 1);
-        }
-
-        String cleanCommandString = String.join(" ", args);
-
-        if (args.isEmpty()) return;
-        String command = args.get(0);
-
-        if (command.equals("exit")) {
-            System.exit(0);
-        } else if (command.equals("echo")) {
-            List<String> echoArgs = args.subList(1, args.size());
-            outStream.println(String.join(" ", echoArgs));
-        } else if (command.equals("pwd")) {
-            outStream.println(currentDir.getAbsolutePath());
-        } else if (command.equals("cd")) {
-            String path = args.size() > 1 ? args.get(1) : System.getProperty("user.home");
-            if (path.equals("~")) {
-                path = System.getProperty("user.home");
-            }
-            File targetDir = new File(path);
-            if (!targetDir.isAbsolute()) {
-                targetDir = new File(currentDir, path);
-            }
-            if (targetDir.exists() && targetDir.isDirectory()) {
-                try {
-                    currentDir = targetDir.getCanonicalFile();
-                } catch (IOException e) {
-                    currentDir = targetDir.getAbsoluteFile();
-                }
-            } else {
-                errStream.println("cd: " + path + ": No such file or directory");
-            }
-        } else if (command.equals("type")) {
-            if (args.size() < 2) {
-                errStream.println("type: missing operand");
-                return;
-            }
-            String target = args.get(1);
-            if (BUILTINS.contains(target)) {
-                outStream.println(target + " is a shell builtin");
-            } else {
-                String pathEnv = System.getenv("PATH");
-                boolean found = false;
-                if (pathEnv != null) {
-                    String[] paths = pathEnv.split(File.pathSeparator);
-                    for (String p : paths) {
-                        File exec = new File(p, target);
-                        if (exec.exists() && exec.canExecute()) {
-                            outStream.println(target + " is " + exec.getAbsolutePath());
-                            found = true;
-                            break;
-                        }
-                    }
-                }
-                if (!found) {
-                    errStream.println(target + ": not found");
-                }
-            }
-        } else if (command.equals("jobs")) {
-            for (Job job : backgroundJobs) {
-                if (job.status.equals("Running") && !job.process.isAlive()) {
-                    job.status = "Done";
-                }
-            }
-
-            int size = backgroundJobs.size();
-            List<Job> toRemove = new ArrayList<>();
-
-            for (int i = 0; i < size; i++) {
-                Job job = backgroundJobs.get(i);
-                
-                char marker = ' ';
-                if (i == size - 1) {
-                    marker = '+';
-                } else if (i == size - 2) {
-                    marker = '-';
-                }
-
-                if (job.status.equals("Done")) {
-                    String statusPadded = String.format("%-24s", job.status);
-                    outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
-                    toRemove.add(job);
-                } else {
-                    String statusPadded = String.format("%-24s", job.status + " ");
-                    outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command + " &");
-                }
-            }
-
-            backgroundJobs.removeAll(toRemove);
-        } else {
-            String pathEnv = System.getenv("PATH");
-            String fullPath = null;
-            if (pathEnv != null) {
-                String[] paths = pathEnv.split(File.pathSeparator);
-                for (String p : paths) {
-                    File exec = new File(p, command);
-                    if (exec.exists() && exec.canExecute()) {
-                        fullPath = exec.getAbsolutePath();
-                        break;
-                    }
-                }
-            }
-
-            if (fullPath == null) {
-                errStream.println(command + ": command not found");
-                return;
-            }
-
-            try {
-                List<String> execArgs = new ArrayList<>();
-                execArgs.add(fullPath);
-                execArgs.addAll(args.subList(1, args.size()));
-
-                ProcessBuilder pb = new ProcessBuilder(execArgs);
-                pb.directory(currentDir);
-
-                if (!isRedirected) {
-                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                } else {
-                    if (errStream == System.err) {
-                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                    }
-                    if (outStream == System.out) {
-                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                    }
-                }
-
-                Process process = pb.start();
-
-                if (isRedirected) {
-                    final Process p = process;
-                    final PrintStream targetOut = outStream;
-                    final PrintStream targetErr = errStream;
-
-                    if (targetOut != System.out) {
-                        new Thread(() -> {
-                            try (var is = p.getInputStream()) {
-                                is.transferTo(targetOut);
-                            } catch (IOException ignored) {}
-                        }).start();
-                    }
-
-                    if (targetErr != System.err) {
-                        new Thread(() -> {
-                            try (var es = p.getErrorStream()) {
-                                es.transferTo(targetErr);
-                            } catch (IOException ignored) {}
-                        }).start();
-                    }
-                }
-
-                if (isBackground) {
-                    long pid = process.pid();
-                    Job newJob = new Job(nextJobNumber++, pid, cleanCommandString, "Running", process);
-                    backgroundJobs.add(newJob);
-
-                    outStream.println("[" + newJob.id + "] " + newJob.pid);
-                } else {
-                    process.waitFor();
-                }
-
-            } catch (Exception e) {
-                errStream.println("Error executing command: " + e.getMessage());
-            }
-        }
+        return null;
     }
 }
