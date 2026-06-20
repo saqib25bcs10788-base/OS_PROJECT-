@@ -14,7 +14,6 @@ public class Main {
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "cd", "pwd", "jobs");
     private static int nextJobNumber = 1;
 
-    // Track active background processes
     private static class Job {
         int id;
         long pid;
@@ -190,11 +189,21 @@ public class Main {
                 outStream.println(currentDir.getAbsolutePath());
             }
         } else if (command.equals("jobs")) {
-            // Print background jobs in matching formatting
-            for (Job job : backgroundJobs) {
-                // Format requires status field padded to 24 chars left-justified
+            int size = backgroundJobs.size();
+            for (int i = 0; i < size; i++) {
+                Job job = backgroundJobs.get(i);
+                
+                // Determine marker column (+, -, or space)
+                char marker = ' ';
+                if (i == size - 1) {
+                    marker = '+'; // Most recent job
+                } else if (i == size - 2) {
+                    marker = '-'; // Second most recent job
+                }
+
+                // Format requires status field padded left-justified to 24 chars
                 String statusPadded = String.format("%-24s", job.status);
-                outStream.println("[" + job.id + "]+  " + statusPadded + job.command);
+                outStream.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
             }
         } else if (command.equals("type")) {
             if (args.size() > 1) {
@@ -304,7 +313,6 @@ public class Main {
                         long pid = process.pid();
                         System.out.println("[" + nextJobNumber + "] " + pid);
                         
-                        // Register the new job globally before incrementing
                         backgroundJobs.add(new Job(nextJobNumber, pid, rawFullCommandString, "Running"));
                         nextJobNumber++;
                     } else {
