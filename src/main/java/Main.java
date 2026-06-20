@@ -145,11 +145,9 @@ public class Main {
                         Path path;
                         
                         if (targetDir.equals("~")) {
-                            String homeEnv = System.getenv("HOME");
-                            path = Path.of(homeEnv);
+                            path = Path.of(getHomeDirectory());
                         } else if (targetDir.startsWith("~/")) {
-                            String homeEnv = System.getenv("HOME");
-                            path = Path.of(homeEnv, targetDir.substring(2));
+                            path = Path.of(getHomeDirectory(), targetDir.substring(2));
                         } else if (targetDir.startsWith("/")) {
                             path = Path.of(targetDir);
                         } else {
@@ -183,7 +181,9 @@ public class Main {
                 else {
                     String fullPath = getPathToExecutable(command);
                     if (fullPath != null) {
-                        ProcessBuilder pb = new ProcessBuilder(commandTokens);
+                        List<String> processCommand = new ArrayList<>(commandTokens);
+                        processCommand.set(0, fullPath);
+                        ProcessBuilder pb = new ProcessBuilder(processCommand);
                         pb.directory(new File(System.getProperty("user.dir")));
                         
                         if (stdoutFile != null) {
@@ -201,7 +201,7 @@ public class Main {
                             if (isBackground) {
                                 pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                                 pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                                pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
+                                pb.redirectInput(ProcessBuilder.Redirect.DISCARD);
                             } else {
                                 pb.inheritIO();
                             }
@@ -334,6 +334,14 @@ public class Main {
     }
 
     private static String getPathToExecutable(String command) {
+        Path commandPath = Path.of(command);
+        if (commandPath.getParent() != null) {
+            if (Files.exists(commandPath) && Files.isExecutable(commandPath)) {
+                return commandPath.toAbsolutePath().toString();
+            }
+            return null;
+        }
+
         String pathEnv = System.getenv("PATH");
         if (pathEnv == null || pathEnv.isEmpty()) {
             return null;
@@ -345,7 +353,41 @@ public class Main {
             if (Files.exists(filePath) && Files.isExecutable(filePath)) {
                 return filePath.toAbsolutePath().toString();
             }
+            for (String extension : getExecutableExtensions()) {
+                Path filePathWithExtension = Path.of(directory, command + extension);
+                if (Files.exists(filePathWithExtension) && Files.isExecutable(filePathWithExtension)) {
+                    return filePathWithExtension.toAbsolutePath().toString();
+                }
+            }
         }
         return null;
+    }
+
+    private static String getHomeDirectory() {
+        String homeEnv = System.getenv("HOME");
+        if (homeEnv != null && !homeEnv.isEmpty()) {
+            return homeEnv;
+        }
+        return System.getProperty("user.home");
+    }
+
+    private static List<String> getExecutableExtensions() {
+        if (!System.getProperty("os.name").toLowerCase().contains("win")) {
+            return List.of();
+        }
+
+        String pathExt = System.getenv("PATHEXT");
+        if (pathExt == null || pathExt.isEmpty()) {
+            return List.of(".exe", ".bat", ".cmd", ".com");
+        }
+
+        List<String> extensions = new ArrayList<>();
+        for (String extension : pathExt.split(File.pathSeparator)) {
+            if (!extension.isEmpty()) {
+                extensions.add(extension.toLowerCase());
+                extensions.add(extension.toUpperCase());
+            }
+        }
+        return extensions;
     }
 }
