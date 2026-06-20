@@ -24,13 +24,16 @@ public class Main {
                 continue;
             }
 
-            String[] tokens = input.split(" ");
-            List<String> argsList = new ArrayList<>(Arrays.asList(tokens));
+            // Parse inputs properly keeping quoted sections intact
+            List<String> argsList = parseArguments(input);
+            if (argsList.isEmpty()) {
+                continue;
+            }
 
-            // Track redirection operator configurations
+            // Check for redirection operators
             int redirectIdx = -1;
             boolean appendMode = false;
-            boolean isStderr = false; // Flag to check if we are redirecting stderr (fd 2)
+            boolean isStderr = false;
 
             for (int i = 0; i < argsList.size(); i++) {
                 String token = argsList.get(i);
@@ -70,7 +73,6 @@ public class Main {
                     try (FileOutputStream fos = new FileOutputStream(file, appendMode);
                          PrintStream fileOut = new PrintStream(fos)) {
                         
-                        // Pass streams explicitly depending on whether it's stdout or stderr redirection
                         if (isStderr) {
                             executeCommand(cmdArgs, System.out, fileOut);
                         } else {
@@ -86,6 +88,58 @@ public class Main {
             executeCommand(argsList, System.out, System.err);
         }
         scanner.close();
+    }
+
+    // A robust argument parser that handles simple single/double quoting blocks
+    private static List<String> parseArguments(String input) {
+        List<String> result = new ArrayList<>();
+        StringBuilder currentToken = new StringBuilder();
+        boolean inSingleQuotes = false;
+        boolean inDoubleQuotes = false;
+
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+
+            if (inSingleQuotes) {
+                if (c == '\'') {
+                    inSingleQuotes = false; // Closed single quote
+                } else {
+                    currentToken.append(c);
+                }
+            } else if (inDoubleQuotes) {
+                if (c == '"') {
+                    inDoubleQuotes = false; // Closed double quote
+                } else if (c == '\\' && i + 1 < input.length() && 
+                          (input.charAt(i + 1) == '"' || input.charAt(i + 1) == '\\')) {
+                    // Handle escaped quotes or backslashes inside double quotes
+                    currentToken.append(input.charAt(i + 1));
+                    i++;
+                } else {
+                    currentToken.append(c);
+                }
+            } else {
+                if (c == '\'') {
+                    inSingleQuotes = true;
+                } else if (c == '"') {
+                    inDoubleQuotes = true;
+                } else if (c == ' ') {
+                    if (currentToken.length() > 0) {
+                        result.add(currentToken.toString());
+                        currentToken.setLength(0);
+                    }
+                } else if (c == '\\' && i + 1 < input.length()) {
+                    // Unquoted backslash escape character
+                    currentToken.append(input.charAt(i + 1));
+                    i++;
+                } else {
+                    currentToken.append(c);
+                }
+            }
+        }
+        if (currentToken.length() > 0) {
+            result.add(currentToken.toString());
+        }
+        return result;
     }
 
     private static void executeCommand(List<String> args, PrintStream outStream, PrintStream errStream) {
@@ -129,19 +183,16 @@ public class Main {
                 errStream.println("ls: " + path + ": No such file or directory");
             }
         } else {
-            // External command routing with dual stream support
             try {
                 ProcessBuilder pb = new ProcessBuilder(args);
                 Process process = pb.start();
                 
-                // Read normal stdout
                 try (Scanner procOut = new Scanner(process.getInputStream())) {
                     while (procOut.hasNextLine()) {
                         outStream.println(procOut.nextLine());
                     }
                 }
                 
-                // Read error stream (stderr)
                 try (Scanner procErr = new Scanner(process.getErrorStream())) {
                     while (procErr.hasNextLine()) {
                         errStream.println(procErr.nextLine());
