@@ -3,6 +3,8 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -67,22 +69,25 @@ public class Main {
                 continue;
             }
 
-            // Pipeline Detection
-            int pipeIndex = -1;
-            for (int i = 0; i < tokens.size(); i++) {
-                if (tokens.get(i).equals("|")) {
-                    pipeIndex = i;
-                    break;
+            // Detect Multi-stage Pipelines
+            List<List<String>> pipelineCommands = new ArrayList<>();
+            List<String> currentCommandTokens = new ArrayList<>();
+            for (String token : tokens) {
+                if (token.equals("|")) {
+                    if (!currentCommandTokens.isEmpty()) {
+                        pipelineCommands.add(currentCommandTokens);
+                        currentCommandTokens = new ArrayList<>();
+                    }
+                } else {
+                    currentCommandTokens.add(token);
                 }
             }
+            if (!currentCommandTokens.isEmpty()) {
+                pipelineCommands.add(currentCommandTokens);
+            }
 
-            if (pipeIndex != -1) {
-                List<String> leftTokens = new ArrayList<>(tokens.subList(0, pipeIndex));
-                List<String> rightTokens = new ArrayList<>(tokens.subList(pipeIndex + 1, tokens.size()));
-                
-                if (!leftTokens.isEmpty() && !rightTokens.isEmpty()) {
-                    executePipelineWithBuiltins(leftTokens, rightTokens, originalOut, originalErr);
-                }
+            if (pipelineCommands.size() > 1) {
+                executeMultiStagePipeline(pipelineCommands, originalOut, originalErr);
                 continue;
             }
 
@@ -217,7 +222,6 @@ public class Main {
 
                     List<Thread> pumpThreads = new ArrayList<>();
 
-                    // Dynamic stream pumping loops to handle continuous stream sources like `tail -f`
                     if (pipelineIn != null) {
                         Thread pumpInput = new Thread(() -> {
                             try (OutputStream os = process.getOutputStream()) {
@@ -272,7 +276,7 @@ public class Main {
                     System.err.println(command + ": command not found");
                 }
             }
-        } finally { // Fixed 'nullify' error back to valid 'finally' layout
+        } finally {
             if (fileOut != null) fileOut.close();
             if (fileErr != null) fileErr.close();
             System.setOut(originalOut);
@@ -280,39 +284,58 @@ public class Main {
         }
     }
 
-    private static void executePipelineWithBuiltins(List<String> cmd1, List<String> cmd2, 
-                                                   PrintStream originalOut, PrintStream originalErr) throws Exception {
-        java.io.PipedOutputStream pipeOut = new java.io.PipedOutputStream();
-        java.io.PipedInputStream pipeIn = new java.io.PipedInputStream(pipeOut);
+    /**
+     * Executes arbitrary N-stage pipelines sequentially connecting internal stream pairs.
+     */
+    private static void executeMultiStagePipeline(List<List<String>> commands, 
+                                                 PrintStream originalOut, PrintStream originalErr) throws Exception {
+        int n = commands.size();
+        List<PipedInputStream> inputs = new ArrayList<>();
+        List<PipedOutputStream> outputs = new ArrayList<>();
 
-        Thread leftThread = new Thread(() -> {
-            try {
-                executeSingleCommand(cmd1, null, null, false, false, originalOut, originalErr, null, pipeOut);
-            } catch (Exception ignored) {
-            } finally {
-                try { pipeOut.close(); } catch (Exception ignored) {}
-            }
-        });
+        // Generate N-1 streaming channel layers
+        for (int i = 0; i < n - 1; i++) {
+            PipedOutputStream po = new PipedOutputStream();
+            PipedInputStream pi = new PipedInputStream(po);
+            inputs.add(pi);
+            outputs.add(po);
+        }
 
-        Thread rightThread = new Thread(() -> {
-            try {
-                String command = cmd2.get(0);
-                if (command.equals("type")) {
-                    runTypeBuiltin(cmd2);
-                } else {
-                    executeSingleCommand(cmd2, null, null, false, false, originalOut, originalErr, pipeIn, null);
+        List<Thread> stageThreads = new ArrayList<>();
+
+        for (int i = 0; i < n; i++) {
+            final int index = i;
+            List<String> cmd = commands.get(index);
+            
+            InputStream stageIn = (index == 0) ? null : inputs.get(index - 1);
+            OutputStream stageOut = (index == n - 1) ? null : outputs.get(index);
+
+            Thread stageThread = new Thread(() -> {
+                try {
+                    String commandName = cmd.get(0);
+                    if (commandName.equals("type")) {
+                        runTypeBuiltin(cmd);
+                    } else {
+                        executeSingleCommand(cmd, null, null, false, false, originalOut, originalErr, stageIn, stageOut);
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    try { if (stageIn != null) stageIn.close(); } catch (Exception ignored) {}
+                    try { if (stageOut != null) stageOut.close(); } catch (Exception ignored) {}
                 }
-            } catch (Exception ignored) {
-            } finally {
-                try { pipeIn.close(); } catch (Exception ignored) {}
-            }
-        });
+            });
+            stageThreads.add(stageThread);
+        }
 
-        leftThread.start();
-        rightThread.start();
+        // Fire all execution layers concurrently
+        for (Thread t : stageThreads) {
+            t.start();
+        }
 
-        leftThread.join();
-        rightThread.join();
+        // Wait sequentially until the chain processes completely
+        for (Thread t : stageThreads) {
+            t.join();
+        }
     }
 
     private static void runJobsBuiltin() {
