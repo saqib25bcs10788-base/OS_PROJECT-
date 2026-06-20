@@ -126,14 +126,13 @@ public class Main {
                     System.out.println(System.getProperty("user.dir"));
                 }
                 else if (command.equals("jobs")) {
-                    // Display everything sequentially sorted by Job ID
                     Iterator<Job> it = jobTable.iterator();
                     while (it.hasNext()) {
                         Job job = it.next();
                         if (!job.process.isAlive()) {
                             String mStr = (job.marker == ' ') ? " " : String.valueOf(job.marker);
                             System.out.printf("[%d]%s  Done                    %s%n", job.id, mStr, job.commandString);
-                            it.remove(); // Clean up after printing
+                            it.remove(); 
                         } else {
                             String mStr = (job.marker == ' ') ? " " : String.valueOf(job.marker);
                             System.out.printf("[%d]%s  Running                 %s &%n", job.id, mStr, job.commandString);
@@ -220,14 +219,15 @@ public class Main {
                     }
                 }
             } finally {
-                if (System.out != originalOut) {
-                    System.out.close();
-                    System.setOut(originalOut);
+                // Fixed typo: reset streams properly and close custom file streams safely
+                if (fileOut != null) {
+                    fileOut.close();
                 }
-                if (System.err != originalErr) {
-                    System.close();
-                    System.setErr(originalErr);
+                if (fileErr != null) {
+                    fileErr.close();
                 }
+                System.setOut(originalOut);
+                System.setErr(originalErr);
             }
         }
     }
