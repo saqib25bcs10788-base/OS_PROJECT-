@@ -31,7 +31,6 @@ public class Main {
                 break;
             } 
             else if (command.equals("echo")) {
-                // FIX: Use the processed tokens list instead of input.substring(5)
                 List<String> echoArgs = tokens.subList(1, tokens.size());
                 System.out.println(String.join(" ", echoArgs));
             } 
@@ -94,17 +93,27 @@ public class Main {
         }
     }
 
+    /**
+     * Custom state-machine parser to separate arguments while respecting
+     * single quotes, double quotes, and backslashes outside quotes.
+     */
     private static List<String> parseCommandLine(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder currentToken = new StringBuilder();
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
+        boolean isEscaped = false; // Tracks if the next character is escaped outside quotes
         boolean hasContent = false; 
 
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
 
-            if (inSingleQuotes) {
+            if (isEscaped) {
+                // If the previous character was a backslash outside quotes, treat this character literally
+                currentToken.append(c);
+                hasContent = true;
+                isEscaped = false;
+            } else if (inSingleQuotes) {
                 if (c == '\'') {
                     inSingleQuotes = false;
                     hasContent = true; 
@@ -119,7 +128,10 @@ public class Main {
                     currentToken.append(c);
                 }
             } else {
-                if (c == '\'') {
+                // Logic for parsing unquoted segments
+                if (c == '\\') {
+                    isEscaped = true;
+                } else if (c == '\'') {
                     inSingleQuotes = true;
                 } else if (c == '"') {
                     inDoubleQuotes = true;
