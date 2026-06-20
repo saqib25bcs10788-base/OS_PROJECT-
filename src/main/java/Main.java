@@ -93,23 +93,18 @@ public class Main {
         }
     }
 
-    /**
-     * Custom state-machine parser to separate arguments while respecting
-     * single quotes, double quotes, and backslashes outside quotes.
-     */
     private static List<String> parseCommandLine(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder currentToken = new StringBuilder();
         boolean inSingleQuotes = false;
         boolean inDoubleQuotes = false;
-        boolean isEscaped = false; // Tracks if the next character is escaped outside quotes
+        boolean isEscaped = false; 
         boolean hasContent = false; 
 
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
 
             if (isEscaped) {
-                // If the previous character was a backslash outside quotes, treat this character literally
                 currentToken.append(c);
                 hasContent = true;
                 isEscaped = false;
@@ -118,6 +113,7 @@ public class Main {
                     inSingleQuotes = false;
                     hasContent = true; 
                 } else {
+                    // Backslashes hit this branch and are treated literally inside single quotes!
                     currentToken.append(c);
                 }
             } else if (inDoubleQuotes) {
@@ -128,7 +124,6 @@ public class Main {
                     currentToken.append(c);
                 }
             } else {
-                // Logic for parsing unquoted segments
                 if (c == '\\') {
                     isEscaped = true;
                 } else if (c == '\'') {
@@ -139,34 +134,3 @@ public class Main {
                     if (currentToken.length() > 0 || hasContent) {
                         tokens.add(currentToken.toString());
                         currentToken.setLength(0);
-                        hasContent = false;
-                    }
-                } else {
-                    currentToken.append(c);
-                }
-            }
-        }
-
-        if (currentToken.length() > 0 || hasContent) {
-            tokens.add(currentToken.toString());
-        }
-
-        return tokens;
-    }
-
-    private static String getPathToExecutable(String command) {
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv == null || pathEnv.isEmpty()) {
-            return null;
-        }
-
-        String[] directories = pathEnv.split(File.pathSeparator);
-        for (String directory : directories) {
-            Path filePath = Path.of(directory, command);
-            if (Files.exists(filePath) && Files.isExecutable(filePath)) {
-                return filePath.toAbsolutePath().toString();
-            }
-        }
-        return null;
-    }
-}
