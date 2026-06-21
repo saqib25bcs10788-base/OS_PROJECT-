@@ -23,6 +23,8 @@ codecrafters submit
 
 Time to move on to the next stage!
 
+# OS_PROJECT-
+
 # Stage 2 & beyond
 
 Note: This section is for stages 2 and beyond.
